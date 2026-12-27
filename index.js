@@ -567,7 +567,10 @@ async function callTextModel({ settings, messages, system, prompt, maxTokens = n
     const profiles = context.extensionSettings?.connectionManager?.profiles ?? [];
     const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
     const capped = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : null;
-    const capPlan = capped ? [capped, Math.min(2000, Math.max(capped * 2, capped + 200))] : [null];
+    // "No cap" still sends a generous numeric max_tokens: several providers (Anthropic direct, Gemini, some gateways)
+    // require the field, and reasoning models need head-room for thoughts plus the answer.
+    const capPlan = capped ? [capped, Math.min(2000, Math.max(capped * 2, capped + 200))] : [4096, 8192];
+    const isCapError = message => /max[_ ]?tokens|max output|max_output|maximum.*token|too large|too many|at least|minimum|too small/i.test(message);
 
     if (profile) {
         let shared = null;
@@ -588,22 +591,56 @@ async function callTextModel({ settings, messages, system, prompt, maxTokens = n
                     { payload: messages, custom: { includePreset: true, includeInstruct: true } },
                 ];
             for (const plan of plans) {
+                const tried = new Set();
                 for (const cap of capPlan) {
+                    const marker = `${cap}`;
+                    if (tried.has(marker)) {
+                        continue;
+                    }
                     try {
                         const result = await service.sendRequest(profile.id, plan.payload, cap, {
                             stream: false,
                             extractData: true,
                             signal: null,
                             ...plan.custom,
-                            ...(cap === null ? { max_tokens: undefined } : {}),
                         });
                         const text = extractModelText(result);
                         if (text) {
                             return text;
                         }
-                        console.warn('[Inner Selves] Empty reply from connection profile — trying next option.');
+                        // Some reasoning models put everything in a reasoning field when cut short; retry bigger first.
+                        const reasoning = String(result?.reasoning_content || result?.reasoning || result?.message?.reasoning_content || '').trim();
+                        if (reasoning && cap >= Math.max(...capPlan)) {
+                            console.warn(`[Inner Selves] Profile "${profile.name || profile.id}" returned only reasoning text — using it as the answer.`);
+                            return reasoning;
+                        }
+                        console.warn(`[Inner Selves] Empty reply from profile "${profile.name || profile.id}" at ${cap} tokens${reasoning ? ' (reasoning only)' : ''} — retrying larger.`);
                     } catch (error) {
-                        console.warn(`[Inner Selves] Profile "${profile.name || profile.id}" attempt failed:`, String(error?.message || error));
+                        const message = String(error?.message || error);
+                        console.warn(`[Inner Selves] Profile "${profile.name || profile.id}" (${plan.custom.includePreset ? 'preset' : 'no preset'}, ${cap} tokens) failed:`, message);
+                        if (isCapError(message)) {
+                            // Retry once with a different cap (larger for "too small", smaller for "too large").
+                            const alt = /too large|too many|maximum/i.test(message)
+                                ? Math.min(2048, Math.max(512, Math.floor(cap / 2)))
+                                : Math.min(16384, cap * 2);
+                            if (!tried.has(`${alt}`)) {
+                                try {
+                                    const retry = await service.sendRequest(profile.id, plan.payload, alt, {
+                                        stream: false,
+                                        extractData: true,
+                                        signal: null,
+                                        ...plan.custom,
+                                    });
+                                    const retryText = extractModelText(retry);
+                                    if (retryText) {
+                                        return retryText;
+                                    }
+                                } catch (retryError) {
+                                    console.warn('[Inner Selves] Cap-adjusted retry failed:', String(retryError?.message || retryError));
+                                }
+                            }
+                        }
+                        tried.add(marker);
                         break;
                     }
                 }
@@ -613,8 +650,7 @@ async function callTextModel({ settings, messages, system, prompt, maxTokens = n
     }
 
     for (const cap of capPlan) {
-        const options = { systemPrompt: system, prompt, responseLength: cap !== null ? cap : 4096 };
-        const raw = await context.generateRaw(options);
+        const raw = await context.generateRaw({ systemPrompt: system, prompt, responseLength: cap });
         const text = extractModelText(raw);
         if (text) {
             return text;

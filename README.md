@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-4.0.2-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-4.0.3-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
@@ -41,8 +41,13 @@ character card.
 - **Ghost rules built in.** Only the character can see or hear its inner self; it cannot touch or move anything in the
   real world — its touch is a faint phantom sensation — and only a takeover can give it physical influence. Every
   woven reply must include at least one inner-self beat; it does not go silent while it has something to say.
-- **No token cap for inner calls.** Woven replies, card builds and scenes are requested without a small output cap
-  (provider default; room cap field `0` = none). Chat-memory summaries keep their own configurable length.
+- **No small token cap for inner calls.** Room cap `0` = none: inner calls ask for 4096 tokens and retry at 8192 when the
+  reply comes back empty (reasoning models often need head-room for thoughts plus the answer), which also keeps
+  Anthropic-style providers happy since they require `max_tokens`. A provider that rejects the cap is retried with a
+  larger/smaller one; a reply that is only reasoning text is used as a last resort. Chat summaries keep their own length.
+- **Thinking-model friendly.** Each connection profile is tried first without its preset, then with the profile's own
+  preset (which carries reasoning/thinking settings) before falling back to the main connection; every failed attempt
+  logs the provider's exact error to the browser console.
 - **Your prompt, editable.** *Kind*, *Goal*, *Rules* and *Format* are plain fields. The shipped default is the full
   adult Inner Selves ruleset, and `{{char}}` / `{{user}}` stay as macros — the extension fills them where needed.
 - **Cheap model friendly.** Room scenes, summaries and card builds all use one chosen **Connection Manager profile**
