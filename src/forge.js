@@ -29,7 +29,7 @@ export function buildForgePrompt({ character = {}, userName = 'user' } = {}) {
         'GOAL: 1-2 sentences describing what this inner self wants for the character and ' + (userName || 'the user') + '.',
         'NOTES: 3-6 lines, each starting with "- ", listing concrete things a scene writer must remember about this character: habits, secrets, wants, boundaries, and relationship facts from the card.',
         'Write in English, plain text, third person. Do not invent facts that contradict the card.',
-        'Reply with exactly these three labels and nothing else.',
+        'Reply with exactly these labels and nothing else (one per line, no markdown).',
     ].join('\n');
 
     const prompt = [
@@ -65,7 +65,7 @@ export function parseForgeReply(raw) {
     }
 
     const section = label => {
-        const match = new RegExp(`(?:^|\\n)\\s*${label}\\s*:?\\s*([\\s\\S]*?)(?=\\n\\s*(?:KIND|GOAL|NOTES)\\s*:?\\s*(?:\\n|$)|$)`, 'i').exec(text);
+        const match = new RegExp(`(?:^|\\n)\\s*${label}\\s*:?\\s*([\\s\\S]*?)(?=\\n\\s*(?:NAME|MOOD|LOOK|OUTFIT|DESIRE|RESTRAINT|KIND|GOAL|NOTES)\\s*:?\\s*(?:\\n|$)|$)`, 'i').exec(text);
         return match ? match[1].trim() : '';
     };
 
@@ -86,4 +86,38 @@ export function parseForgeReply(raw) {
         return { kind: text.slice(0, 1200), goal: '', notes: [] };
     }
     return { kind: kind.slice(0, 1200), goal: goal.slice(0, 800), notes };
+}
+
+
+/**
+ * Parses the inner-self mini card from a forge reply:
+ * { name, mood, look, outfit, stats: { desire, restraint, takeover } }.
+ */
+export function parseForgeCard(raw, { charName = '' } = {}) {
+    const text = String(raw ?? '').replace(/\r/g, '').trim();
+    const grab = label => {
+        const match = new RegExp(`(?:^|\\n)\\s*${label}\\s*:?[ \\t]*([^\\n]*)`, 'i').exec(text);
+        return match ? match[1].trim() : '';
+    };
+    const num = (value, fallback) => {
+        const parsed = parseInt(String(value ?? '').replace(/[^\d-]/g, ''), 10);
+        return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : fallback;
+    };
+    const clean = value => String(value ?? '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+    const fallbackName = charName ? `Inner ${charName}` : 'Inner Self';
+    let name = clean(grab('NAME')).slice(0, 24);
+    if (!name || /^(none|n\/a)$/i.test(name)) {
+        name = fallbackName;
+    }
+    return {
+        name,
+        mood: clean(grab('MOOD')).slice(0, 32) || 'curious',
+        look: clean(grab('LOOK')).slice(0, 200) || '',
+        outfit: clean(grab('OUTFIT')).slice(0, 160) || '',
+        stats: {
+            desire: num(grab('DESIRE'), 50),
+            restraint: num(grab('RESTRAINT'), 50),
+            takeover: 0,
+        },
+    };
 }

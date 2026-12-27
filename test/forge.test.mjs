@@ -8,7 +8,7 @@ mkdirSync(join(here, 'tmp'), { recursive: true });
 copyFileSync(join(here, '..', 'src', 'forge.js'), join(here, 'tmp', 'forge.mjs'));
 
 const forge = await import(`./tmp/forge.mjs?v=${Date.now()}`);
-const { cardFields, buildForgePrompt, parseForgeReply } = forge;
+const { cardFields, buildForgePrompt, parseForgeReply, parseForgeCard } = forge;
 
 let failures = 0;
 function check(name, condition, detail = '') {
@@ -70,6 +70,21 @@ console.log('\nparseForgeReply');
     check('empty input', parseForgeReply('  ').kind === '');
     const capped = parseForgeReply('KIND: k\nGOAL: g\nNOTES:\n' + Array.from({ length: 20 }, (_, i) => `- n${i}`).join('\n'));
     check('notes capped at 8', capped.notes.length === 8);
+}
+
+
+console.log('\nparseForgeCard');
+
+{
+    const raw = 'NAME: "Mira"\nMOOD: restless\nLOOK: like Machi but half-there\nOUTFIT: a shimmering corset\nDESIRE: 64\nRESTRAINT: 38\nKIND: dry and sharp.\nGOAL: push Machi.\nNOTES:\n- one\n- two';
+    const card = parseForgeCard(raw, { charName: 'Machi' });
+    check('card name parsed without quotes', card.name === 'Mira');
+    check('card mood/look/outfit parsed', card.mood === 'restless' && card.look.includes('half-there') && card.outfit.includes('corset'));
+    check('card stats parsed and clamped', card.stats.desire === 64 && card.stats.restraint === 38 && card.stats.takeover === 0);
+    const none = parseForgeCard('KIND: x', { charName: 'Machi' });
+    check('missing name falls back to Inner <char>', none.name === 'Inner Machi' && none.stats.desire === 50);
+    const wild = parseForgeCard('NAME: A\nDESIRE: 400\nRESTRAINT: -5', {});
+    check('stats clamped to 0..100', wild.stats.desire === 100 && wild.stats.restraint === 0);
 }
 
 if (failures) {

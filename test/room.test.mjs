@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -34,7 +34,7 @@ console.log('\nclampRoomSettings');
     check('non-numeric max tokens falls back', bad.roomMaxTokens === ROOM_DEFAULTS.roomMaxTokens);
     check('budget clamped high', bad.roomBudget === 6000);
     check('non-string profile falls back', bad.roomProfile === '');
-    check('booleans coerced', bad.roomAuto === false && bad.roomShow === false && bad.roomInline === true);
+    check('booleans coerced', bad.roomAuto === false && bad.roomShow === false && bad.roomWeave === true);
     check('numeric strings are accepted', clampRoomSettings({ roomTail: '4' }).roomTail === 4);
     check('scene cap sane', ROOM_SCENE_CAP === 30);
 }
@@ -207,8 +207,9 @@ console.log('\nbuildRoomEffect');
     check('maxChars respected', long.length <= 220 && long.endsWith('…'), String(long.length));
     check('empty scene gives no effect', buildRoomEffect({ scene: '', charName: 'Machi' }) === '');
     check('works with only an inner line', buildRoomEffect({ scene: '[IS Machi] "Come here."', charName: 'Machi' }).includes('Inner Machi:'));
-    check('roomEffect is a default', ROOM_DEFAULTS.roomEffect === true);
-    check('inline rendering is the default, floating window is not', ROOM_DEFAULTS.roomInline === true && ROOM_DEFAULTS.roomShow === false);
+    check('roomEffect is off by default now', ROOM_DEFAULTS.roomEffect === false);
+    check('weave is the default, floating window and legacy digest are not', ROOM_DEFAULTS.roomWeave === true && ROOM_DEFAULTS.roomShow === false && ROOM_DEFAULTS.roomEffect === false);
+    check('no token cap by default', ROOM_DEFAULTS.roomMaxTokens === 0 && clampRoomSettings({ roomMaxTokens: 0 }).roomMaxTokens === 0 && clampRoomSettings({ roomMaxTokens: 500 }).roomMaxTokens === 500);
 }
 
 console.log('\nextractModelText');
@@ -222,6 +223,55 @@ console.log('\nextractModelText');
     check('content parts array', extractModelText([{ type: 'text', text: 'a' }, { text: 'b' }]) === 'ab');
     check('empty values → empty', extractModelText({ content: '   ' }) === '' && extractModelText(null) === '' && extractModelText(undefined) === '');
     check('reasoning-only object → empty', extractModelText({ reasoning: 'thinking…', content: '' }) === '');
+}
+
+
+console.log('\nweave');
+
+{
+    const original = 'Machi sets her bag down.\nShe forces her voice soft. "Photos? From one of my shows?"';
+    const woven = 'Machi sets her bag down.\n[IS Machi] A faint pressure settles on Jack\'s shoulder. "Tell him already."\n"I\'m getting there." he mutters.\nShe forces her voice soft. "Photos? From one of my shows?"';
+    check('weave keeps original when lines are preserved in order', weaveKeepsOriginal(woven, original) === true);
+    check('weave rejects a rewritten reply', weaveKeepsOriginal('Machi drops her bag.\nShe whispers: "Photos?"', original) === false);
+    check('weave rejects a shortened reply', weaveKeepsOriginal('Machi sets her bag down.', original) === false);
+    check('weave tolerates extra whitespace', weaveKeepsOriginal('Machi  sets her bag down.\n\nShe forces her voice soft. "Photos? From one of my shows?"', original) === true);
+
+    const sys = buildWeaveSystem({ charName: 'Machi', userName: 'Jack', kind: 'Dry and blunt.', goal: 'Get Machi to admit it.', characterNotes: 'Hates being cornered.' });
+    check('weave system names the marker', sys.includes('[IS Inner Machi]'));
+    check('weave system forbids rewriting', sys.includes('word for word'));
+    check('weave system says between lines', sys.includes('BETWEEN'));
+    check('weave system says nothing after the last line', sys.includes('nothing after the last one'));
+    check('weave system fills macros', buildWeaveSystem({ charName: 'Machi', userName: 'Jack', kind: '{{char}} is shy around {{user}}.' }).includes('Machi is shy around Jack.'));
+    check('weave system carries notes and summary', sys.includes('Hates being cornered.') && buildWeaveSystem({ summary: 'They argued.', facts: ['Machi lied'] }).includes('Remember: Machi lied.'));
+
+    const task = buildWeaveTask({ mainReply: original, charName: 'Machi', userName: 'Jack' });
+    check('weave task embeds the reply in fences', task.includes('"""\n' + original + '\n"""'));
+    check('weave task asks for the full edited reply', task.includes('complete edited reply'));
+
+    check('stripCodeFence unwraps a fenced reply', stripCodeFence('```text\nA\nB\n```') === 'A\nB');
+    check('stripCodeFence leaves plain text', stripCodeFence('A\nB') === 'A\nB');
+    check('extractInnerBeats keeps only inner lines', extractInnerBeats(woven) === '[IS Machi] A faint pressure settles on Jack\'s shoulder. "Tell him already."');
+}
+
+
+console.log('\nweave state & ghost rules');
+
+{
+    const raw = 'A line.\n[IS Mira] She leans close. "Say it."\n[IS-STATE] {"mood":"teasing","look":"half-there","outfit":"silk wrap","desire":71,"restraint":34,"takeover":4}\n';
+    const out = parseWeaveState(raw);
+    check('state line stripped from text', !out.text.includes('IS-STATE') && out.text.includes('[IS Mira]'));
+    check('state parsed', out.state && out.state.mood === 'teasing' && out.state.stats.desire === 71 && out.state.stats.takeover === 4);
+    const bad = parseWeaveState('A\n[IS-STATE] {broken');
+    check('malformed state dropped safely', bad.state === null && !bad.text.includes('IS-STATE'));
+    check('hasInnerBeat detects a marker', hasInnerBeat('A\n[IS Mira] hi') === true && hasInnerBeat('none here') === false);
+    const sys = buildWeaveSystem({ charName: 'Machi', userName: 'Jack', innerCard: { name: 'Mira', mood: 'restless', outfit: 'corset', stats: { desire: 64, restraint: 38, takeover: 0 } } });
+    check('weave system uses the inner name in the marker', sys.includes('[IS Mira]') && !sys.includes('[IS Machi]'));
+    check('weave system carries the card state', sys.includes('mood: restless') && sys.includes('corset') && sys.includes('desire 64/100'));
+    check('weave system forbids silence', sys.includes('at least one inner-self beat'));
+    check('weave system states ghost limits', sys.includes('cannot touch or move anything in the real world'));
+    check('weave system asks for the state line', sys.includes('[IS-STATE]'));
+    const task = buildWeaveTask({ mainReply: 'X', charName: 'Machi', innerName: 'Mira' });
+    check('task names the inner marker', task.includes('[IS Mira]'));
 }
 
 if (failures) {

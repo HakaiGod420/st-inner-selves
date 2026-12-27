@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-3.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-4.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with the Inner Room scene rendered inline underneath: narration, Inner Machi in purple italics and Machi speaking" width="880">
@@ -24,27 +24,21 @@ character card.
 
 ## What it does
 
-- **Inner Room, automatic, inside the reply.** After every character reply a short side scene is written and rendered
-  *inside that same main-chat message* as an animated HTML block (styled card, staggered fade-in lines; class names
-  start with `note-` so SillyTavern's sanitizer keeps them). Narration, `Inner <name>:` actions and speech in color, and
-  the physical character's dialogue. No popup, nothing to click, no typing from you. **Redo scene** and **Clear** live
-  in the drawer/editor; the old floating window is still available with *Show the floating room window too* (draggable,
-  remembers its position).
-- **The room feeds the main chat.** Every scene leaves a short digest — narration, the inner self's line, what the
-  character said — injected into the main prompt at depth 1 as a lingering aftertaste: the character feels the phantom
-  touch and the inner self's pull without the roleplay naming any room. Toggle: *Room scenes affect the main chat*.
-- **The main chat stays normal.** Inner voices are off in the main prompt by default, so roleplay is not flooded with
-  thoughts. A **classic mode** switch brings the old behaviour back: inner-self rules injected at depth + `[IS Name]`
-  lines rendered in color inside the main chat.
-- **Chat memory.** Old messages are summarized into one running summary with a short list of facts, using the room's
-  cheap connection. The compact block is injected into the main prompt (`[Story memory — earlier chat, summarized]`)
-  so the model knows what happened earlier in a few dozen tokens. Summarize every N messages, keep the newest N
-  verbatim, tune the length; **Summarize now** in the drawer, and the readout shows `X/Y msgs summarized`.
-- **Build inner self from card.** For any character, one click asks the room connection to read the card (description,
-  personality, scenario, greeting, examples) and write a tailored **Kind**, **Goal** and **Character notes** for that
-  character alone. It also runs **by itself on the first message** you send to a character that has no override yet
-  (*Build inner self from card on first message*). Overrides are stored per character; every other character keeps the
-  global inner self.
+- **The inner self is woven into each reply.** After the main response is generated, a second pass (your cheap
+  connection) receives that finished reply and inserts short inner-self beats **between its lines** — a paragraph
+  happens, the inner self speaks and reaches out, the character answers and acts, then the original reply continues.
+  The woven text replaces the main message itself and reads as one continuous roleplay; inner-self lines are marked
+  `[IS <InnerName>]` and rendered in color and italics inline (message-formatter hook, no popup, no box, nothing to
+  click). Every original line is kept word for word — a weave that rewrites the reply is retried once, then dropped.
+- **The inner self gets its own mini card.** On first build (or first message) the card is generated: its own short
+  **name** (used in the `[IS Name]` marker and its color), current **mood**, **look** and **outfit** (it is a ghost and
+  reshapes clothes/appearance at will), and three stats — **desire**, **restraint**, **takeover** (0–100). Each woven
+  reply ends with a hidden `[IS-STATE]` line that updates mood/outfit/stats; the card shown in the editor reflects it.
+- **Ghost rules built in.** Only the character can see or hear its inner self; it cannot touch or move anything in the
+  real world — its touch is a faint phantom sensation — and only a takeover can give it physical influence. Every
+  woven reply must include at least one inner-self beat; it does not go silent while it has something to say.
+- **No token cap for inner calls.** Woven replies, card builds and scenes are requested without a small output cap
+  (provider default; room cap field `0` = none). Chat-memory summaries keep their own configurable length.
 - **Your prompt, editable.** *Kind*, *Goal*, *Rules* and *Format* are plain fields. The shipped default is the full
   adult Inner Selves ruleset, and `{{char}}` / `{{user}}` stay as macros — the extension fills them where needed.
 - **Cheap model friendly.** Room scenes, summaries and card builds all use one chosen **Connection Manager profile**
@@ -114,9 +108,7 @@ Also in the wand menu (opens the editor).
   empty reply (a reasoning model can spend the whole small cap on thoughts) is retried once with a doubled cap before
   the fallback, and the reply extractor accepts strings, `{content}`, `{text}`, `message.content`, OpenAI
   `choices[0].message.content` and content-part arrays.
-- **Provider compatibility:** room, summary and card-build requests are always exactly one `system` + one `user`
-  message (previous scenes ride inside the user message), so strict providers such as GLM/Zhipu, Gemini and Anthropic
-  accept them; a cap rejected as too small is retried larger.
+- **Provider compatibility:** every inner call is exactly one `system` + one `user` message, so strict providers (GLM/Zhipu, Gemini, Anthropic…) accept them. Room connections pick the profile's API type: text-completion profiles get a plain prompt with their instruct preset, chat profiles first try without preset/instruct and then with the profile's preset as a fallback; if the profile still fails the main chat connection is used and a toast says so.
 - **Placement:** the dock is positioned with explicit pixel coordinates, so it stays on screen on tablets and in
   SillyTavern's mobile layout (whose transformed `<html>` breaks plain `bottom/right` fixed anchoring). Dragging the
   header moves it; the position is saved in settings and clamped to the viewport on resize. Phones (≤700px) get the
@@ -180,7 +172,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
 settings.html / modal.html / room.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (86)  memory.test.mjs (39)  forge.test.mjs (20)
+test/inner.test.mjs (53)  room.test.mjs (112)  memory.test.mjs (39)  forge.test.mjs (25)
 ```
 
 ```bash

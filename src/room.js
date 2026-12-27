@@ -12,18 +12,18 @@ export const ROOM_DEFAULTS = Object.freeze({
     roomTail: 4,
     /** How many previous room scenes are sent back to the model (0-6). */
     roomHistory: 2,
-    /** Reply cap in tokens. */
-    roomMaxTokens: 220,
+    /** Reply cap in tokens; 0 = no cap (provider default). */
+    roomMaxTokens: 0,
     /** Whole-prompt budget in tokens (estimate, 4 chars per token). */
     roomBudget: 1400,
     /** Run the room by itself after every character reply. */
     roomAuto: true,
-    /** Show the floating room window when a scene arrives (off by default — scenes render inline). */
+    /** Show the floating room window when a scene arrives (off by default — scenes are woven into the reply). */
     roomShow: false,
-    /** Render each scene inside the main chat message it belongs to, as animated HTML. */
-    roomInline: true,
-    /** Feed a short digest of the latest room scene into the main chat prompt. */
-    roomEffect: true,
+    /** Weave the inner self's beats into the main reply itself (between its lines). */
+    roomWeave: true,
+    /** Legacy: inject a separate room digest into the main prompt (not needed with roomWeave). */
+    roomEffect: false,
 });
 
 export const ROOM_SCENE_CAP = 30;
@@ -51,11 +51,11 @@ export function clampRoomSettings(source = {}) {
         roomProfile: typeof source.roomProfile === 'string' ? source.roomProfile : ROOM_DEFAULTS.roomProfile,
         roomTail: clampNumber(source.roomTail, 0, 8, ROOM_DEFAULTS.roomTail),
         roomHistory: clampNumber(source.roomHistory, 0, 6, ROOM_DEFAULTS.roomHistory),
-        roomMaxTokens: clampNumber(source.roomMaxTokens, 40, 1000, ROOM_DEFAULTS.roomMaxTokens),
+        roomMaxTokens: clampNumber(source.roomMaxTokens, 0, 4000, ROOM_DEFAULTS.roomMaxTokens),
         roomBudget: clampNumber(source.roomBudget, 300, 6000, ROOM_DEFAULTS.roomBudget),
         roomAuto: boolOr(source.roomAuto, ROOM_DEFAULTS.roomAuto),
         roomShow: boolOr(source.roomShow, ROOM_DEFAULTS.roomShow),
-        roomInline: boolOr(source.roomInline, ROOM_DEFAULTS.roomInline),
+        roomWeave: boolOr(source.roomWeave, ROOM_DEFAULTS.roomWeave),
         roomEffect: boolOr(source.roomEffect, ROOM_DEFAULTS.roomEffect),
     };
 }
@@ -385,4 +385,161 @@ export function buildRoomEffect({ scene = '', charName = 'the character', maxCha
     const block = `[Inner Room — a moment ago: ${parts.join(' ')}]\n(${char} still feels the aftertaste — a lingering phantom touch and the inner self's pull. Let it colour ${char}'s mood and impulses; never mention a room.]`;
     const limit = Math.max(200, Math.round(Number(maxChars) || 420));
     return block.length > limit ? `${block.slice(0, limit - 1).trimEnd()}…` : block;
+}
+
+/* ------------------------------------------------------------- weave pass */
+
+/**
+ * System prompt for the weave pass: the model receives the finished main reply
+ * and inserts short inner-self beats BETWEEN its lines, keeping every original
+ * line word for word and in order.
+ */
+export function buildWeaveSystem({ charName = 'the character', userName = 'you', kind = '', goal = '', characterNotes = '', pressureLine = '', summary = '', facts = [], innerCard = null } = {}) {
+    const char = String(charName || 'the character').trim();
+    const user = String(userName || 'you').trim();
+    const kindText = fillMacros(String(kind ?? '').trim(), { charName: char, userName: user });
+    const goalText = fillMacros(String(goal ?? '').trim(), { charName: char, userName: user });
+    const notesText = fillMacros(Array.isArray(characterNotes) ? characterNotes.join('; ') : String(characterNotes ?? ''), { charName: char, userName: user }).trim();
+    const card = innerCard && typeof innerCard === 'object' ? innerCard : null;
+    const innerName = String(card?.name || `Inner ${char}`).trim();
+    const stats = card?.stats && typeof card.stats === 'object' ? card.stats : null;
+
+    const lines = [
+        '[Inner Selves — weave]',
+        `You are editing one roleplay reply from ${char} to ${user}. You will receive that reply. Weave the inner self into it.`,
+        `Inner ${char} — its own name: ${innerName}. It uses the marker [IS ${innerName}].`,
+        `Inner personality: ${kindText || 'the inner self of the character: same core personality, more uninhibited and blunt.'}`,
+        ...(goalText ? [`What the inner self wants: ${goalText}`] : []),
+        ...(notesText ? [`Character notes: ${notesText.slice(0, 800)}`] : []),
+    ];
+    if (card) {
+        const bits = [];
+        if (card.mood) bits.push(`mood: ${card.mood}`);
+        if (card.look) bits.push(`look: ${card.look}`);
+        if (card.outfit) bits.push(`currently wearing: ${card.outfit}`);
+        if (stats) bits.push(`desire ${stats.desire ?? 50}/100, restraint ${stats.restraint ?? 50}/100, takeover ${stats.takeover ?? 0}/100`);
+        lines.push(`Inner state right now — ${bits.join(' · ')}.`);
+        lines.push('It may change its clothes and appearance at will (it is a ghost) — describe a new outfit or look when its mood shifts.');
+    }
+    lines.push(
+        '',
+        'How to weave (follow exactly):',
+        `- Keep every original line of the reply, word for word and in the same order. Never rewrite, shorten or "fix" it.`,
+        `- BETWEEN some of its paragraphs or lines, insert short beats: ${innerName} acts or speaks, and ${char} reacts — talks back, snaps, answers in dialogue or action.`,
+        '- Insert at 1 to 4 coherent points where a beat fits naturally: after a paragraph, after a spoken line, mid-scene. Put nothing before the first original line and add nothing after the last one.',
+        `- Communication must happen: every woven reply includes at least one inner-self beat. The inner self is never silent when it can speak.`,
+        `- Every inner-self line goes on its own line and starts with the marker [IS ${innerName}] followed by its action and speech. That marker is the only place inner-self text may appear.`,
+        `- ${char}'s own reactions and additions are plain prose or quoted dialogue on their own lines, without a marker.`,
+        `- ${innerName} is a ghost: only ${char} can see and hear it. It cannot touch or move anything in the real world, cannot change events, and its touch is only a faint phantom sensation ${char} or ${user} feels. It can only communicate. Unless it is taking over, it has no physical effect at all.`,
+        `- Inner selves cannot move objects; they can only touch and tease ${user} and ${char}. Keep each beat to one to three lines.`,
+        `- At the very end of your output, on its own line, add the hidden state line exactly like: [IS-STATE] {"mood":"...","look":"...","outfit":"...","desire":62,"restraint":40,"takeover":0} — update the numbers and clothes to match how ${innerName} feels after this beat. The reader never sees this line.`,
+        '- Output ONLY the edited reply text followed by the state line — no explanations, no headings, no code fences.',
+    );
+    if (String(pressureLine ?? '').trim()) {
+        lines.push(String(pressureLine).trim());
+    }
+    if (String(summary ?? '').trim() || (Array.isArray(facts) && facts.length)) {
+        lines.push('', 'Story so far (summary of earlier chat):');
+        if (String(summary ?? '').trim()) {
+            lines.push(String(summary).trim().slice(0, 1000));
+        }
+        if (Array.isArray(facts) && facts.length) {
+            lines.push(`Remember: ${facts.filter(Boolean).slice(0, 10).join('; ')}.`);
+        }
+    }
+    return lines.join('\n');
+}
+
+export function buildWeaveTask({ mainReply = '', charName = 'the character', userName = 'you', innerName = '' } = {}) {
+    const marker = String(innerName || `Inner ${charName}`).trim();
+    return [
+        `Main reply from ${charName} to weave into:`,
+        '"""',
+        String(mainReply ?? ''),
+        '"""',
+        '',
+        `Return the complete edited reply now: the original lines, unchanged and in order, with inner-self beats inserted between them using [IS ${marker}] lines, then the [IS-STATE] line.`,
+    ].join('\n');
+}
+
+/** Strips a code fence if a model wrapped the whole reply in one. */
+export function stripCodeFence(text) {
+    const raw = String(text ?? '').trim();
+    const match = /^```[a-zA-Z]*\n([\s\S]*?)\n```$/.exec(raw);
+    return match ? match[1].trim() : raw;
+}
+
+/**
+ * True when every non-empty original line still appears, in order, among the
+ * merged lines (whitespace-normalized). Extra inserted lines are allowed.
+ */
+export function weaveKeepsOriginal(merged, original) {
+    const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+    const wanted = String(original ?? '').split('\n').map(norm).filter(Boolean);
+    const got = String(merged ?? '').split('\n').map(norm).filter(Boolean);
+    if (!wanted.length || !got.length) {
+        return false;
+    }
+    let cursor = 0;
+    for (const line of got) {
+        if (cursor < wanted.length && line === wanted[cursor]) {
+            cursor += 1;
+        }
+    }
+    return cursor === wanted.length;
+}
+
+/** Inner-self lines (with markers) of a woven reply — used by the optional floating window. */
+export function extractInnerBeats(merged) {
+    return String(merged ?? '')
+        .split('\n')
+        .filter(line => /^\s*\*{0,2}\[IS[:\s]+/i.test(line))
+        .join('\n');
+}
+
+
+/** True when the text contains at least one [IS Name] inner-self line. */
+export function hasInnerBeat(text) {
+    return /^\s*\*{0,2}\[IS[:\s]+[^\]]+\]/im.test(String(text ?? ''));
+}
+
+/**
+ * Splits the hidden [IS-STATE] line off a woven reply and parses it.
+ * @returns {{text: string, state: object|null}}
+ */
+export function parseWeaveState(raw) {
+    const source = String(raw ?? '').replace(/\r/g, '');
+    let state = null;
+    const cleaned = [];
+    for (const line of source.split('\n')) {
+        if (/^\s*\[IS-STATE\]/i.test(line)) {
+            const jsonMatch = /(\{[\s\S]*\})\s*$/.exec(line);
+            if (jsonMatch) {
+                try {
+                    const parsed = JSON.parse(jsonMatch[1]);
+                    if (parsed && typeof parsed === 'object') {
+                        const num = (value, fallback) => {
+                            const n = parseInt(String(value ?? '').replace(/[^\d-]/g, ''), 10);
+                            return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fallback;
+                        };
+                        state = {
+                            mood: String(parsed.mood ?? '').slice(0, 32),
+                            look: String(parsed.look ?? '').slice(0, 200),
+                            outfit: String(parsed.outfit ?? '').slice(0, 160),
+                            stats: {
+                                desire: num(parsed.desire, 50),
+                                restraint: num(parsed.restraint, 50),
+                                takeover: num(parsed.takeover, 0),
+                            },
+                        };
+                    }
+                } catch (error) {
+                    /* malformed state json — drop the line only */
+                }
+            }
+            continue;
+        }
+        cleaned.push(line);
+    }
+    return { text: cleaned.join('\n').trim(), state };
 }
