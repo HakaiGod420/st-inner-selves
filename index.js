@@ -24,9 +24,11 @@ import {
     ROOM_DEFAULTS,
     ROOM_SCENE_CAP,
     buildRoomMessages,
+    buildRoomEffect,
     buildRoomSystem,
     buildRoomTranscript,
     clampRoomSettings,
+    extractModelText,
     parseRoomReply,
     roomTask,
     tailFromChat,
@@ -46,6 +48,7 @@ const EXTENSION_FOLDER = 'third-party/st-inner-selves';
 const MODULE = 'innerSelves';
 const PROMPT_KEY = 'st-inner-selves';
 const MEMORY_KEY = 'st-inner-selves-memory';
+const ROOM_EFFECT_KEY = 'st-inner-selves-room-effect';
 const MENU_ICON = 'fa-brain';
 const MENU_LABEL = 'Inner Selves';
 
@@ -56,6 +59,7 @@ const ROLE_SYSTEM = 0;
 const DEFAULTS = Object.freeze({
     enabled: true,
     injectMainChat: false,
+    autoForge: true,
     kind: DEFAULT_KIND,
     goal: DEFAULT_GOAL,
     rules: DEFAULT_RULES,
@@ -69,6 +73,7 @@ const DEFAULTS = Object.freeze({
     ...ROOM_DEFAULTS,
     ...MEMORY_DEFAULTS,
     characterOverrides: {},
+    roomPos: null,
 });
 
 /* ------------------------------------------------------------------ settings */
@@ -89,6 +94,7 @@ function getSettings() {
 
     settings.enabled = Boolean(settings.enabled);
     settings.injectMainChat = Boolean(settings.injectMainChat);
+    settings.autoForge = Boolean(settings.autoForge);
     settings.pressure = Boolean(settings.pressure);
     settings.autoColors = Boolean(settings.autoColors);
     settings.color = safeColor(settings.color, DEFAULT_COLOR);
@@ -99,6 +105,10 @@ function getSettings() {
     Object.assign(settings, clampMemorySettings(settings));
     if (!settings.characterOverrides || typeof settings.characterOverrides !== 'object' || Array.isArray(settings.characterOverrides)) {
         settings.characterOverrides = {};
+    }
+    if (settings.roomPos !== null && settings.roomPos !== undefined
+        && (typeof settings.roomPos !== 'object' || !Number.isFinite(Number(settings.roomPos.left)) || !Number.isFinite(Number(settings.roomPos.top)))) {
+        settings.roomPos = null;
     }
     return settings;
 }
@@ -181,6 +191,7 @@ function refreshInjection() {
         if (!settings.enabled) {
             context.setExtensionPrompt(PROMPT_KEY, '', IN_CHAT, 0, false);
             context.setExtensionPrompt(MEMORY_KEY, '', IN_CHAT, 0, false);
+            context.setExtensionPrompt(ROOM_EFFECT_KEY, '', IN_CHAT, 0, false);
             return;
         }
 
@@ -214,6 +225,12 @@ function refreshInjection() {
         } else {
             context.setExtensionPrompt(MEMORY_KEY, '', IN_CHAT, 0, false);
         }
+
+        // Latest room scene digest: the main chat feels what the inner self just did.
+        const effect = settings.roomEffect && state && state.roomEffect && typeof state.roomEffect === 'object'
+            ? String(state.roomEffect.text || '')
+            : '';
+        context.setExtensionPrompt(ROOM_EFFECT_KEY, effect, IN_CHAT, 1, false, ROLE_SYSTEM);
     } catch (error) {
         console.error('[Inner Selves] Could not update the prompt injection', error);
     }
@@ -439,7 +456,9 @@ async function ensureRoomDock() {
         const state = getChatState(true);
         if (state) {
             state.room = [];
+            delete state.roomEffect;
             getContext().saveMetadataDebounced();
+            refreshInjection();
         }
         renderRoomLog();
         setRoomStatus('Cleared. New scenes appear after the next reply.');
@@ -458,6 +477,8 @@ async function ensureRoomDock() {
 
     refreshRoomHeader();
     renderRoomLog();
+    makeRoomDraggable();
+    placeRoomDock();
     return roomDock;
 }
 
@@ -471,6 +492,7 @@ async function openRoom() {
     await ensureRoomDock();
     roomDock.hidden = false;
     roomDock.classList.add('is-open');
+    placeRoomDock();
     refreshRoomHeader();
     renderRoomLog();
     if (!roomDock.querySelector('#is-room-status')?.textContent) {
@@ -478,33 +500,51 @@ async function openRoom() {
     }
 }
 
-/** Generic text call: chosen Connection Manager profile first, main connection as fallback. */
+/** Generic text call: chosen Connection Manager profile first, main connection as fallback. Retries once with a doubled cap when a reply comes back empty (reasoning models can spend a small cap entirely on thoughts). */
 async function callTextModel({ settings, messages, system, prompt, maxTokens }) {
     const context = getContext();
     const profiles = context.extensionSettings?.connectionManager?.profiles ?? [];
     const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
+    const caps = [maxTokens, Math.min(1000, Math.max(maxTokens * 2, maxTokens + 120))];
 
     if (profile) {
+        let shared = null;
         try {
-            const module = await import('../../shared.js');
-            const result = await module.ConnectionManagerRequestService.sendRequest(profile.id, messages, maxTokens, {
-                stream: false,
-                extractData: true,
-                includePreset: false,
-                includeInstruct: false,
-            });
-            if (typeof result === 'string') {
-                return result;
-            }
-            return String(result?.content ?? result?.text ?? '');
+            shared = await import('../../shared.js');
         } catch (error) {
-            console.error('[Inner Selves] Connection profile call failed, falling back to the main connection', error);
-            toastr.warning('Connection profile failed — using the main chat connection this time.', 'Inner Selves');
+            console.error('[Inner Selves] Connection Manager module unavailable', error);
+        }
+        if (shared) {
+            for (const cap of caps) {
+                try {
+                    const result = await shared.ConnectionManagerRequestService.sendRequest(profile.id, messages, cap, {
+                        stream: false,
+                        extractData: true,
+                        includePreset: false,
+                        includeInstruct: false,
+                    });
+                    const text = extractModelText(result);
+                    if (text) {
+                        return text;
+                    }
+                    console.warn(`[Inner Selves] Empty reply from profile "${profile.name || profile.id}" at ${cap} tokens — retrying larger.`);
+                } catch (error) {
+                    console.error('[Inner Selves] Connection profile call failed, falling back to the main connection', error);
+                    toastr.warning('Connection profile failed — using the main chat connection this time.', 'Inner Selves');
+                    break;
+                }
+            }
         }
     }
 
-    const raw = await context.generateRaw({ systemPrompt: system, prompt, responseLength: maxTokens });
-    return String(raw ?? '');
+    for (const cap of caps) {
+        const raw = await context.generateRaw({ systemPrompt: system, prompt, responseLength: cap });
+        const text = extractModelText(raw);
+        if (text) {
+            return text;
+        }
+    }
+    return '';
 }
 
 async function generateRoomScene({ messageId = null, manual = false } = {}) {
@@ -591,13 +631,24 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
     if (settings.pressure && !settings.injectMainChat) {
         state.pressure = clampPressure(state.pressure + settings.pressureStep);
     }
+    // Digest for the main chat prompt (what the inner self just did).
+    if (settings.roomEffect) {
+        const digest = buildRoomEffect({ scene: text, charName });
+        if (digest) {
+            state.roomEffect = { text: digest, after: target, at: Date.now() };
+        }
+    } else {
+        delete state.roomEffect;
+    }
     context.saveMetadataDebounced();
+    refreshInjection();
 
     if (settings.roomShow) {
         await ensureRoomDock();
         if (roomDock) {
             roomDock.hidden = false;
             roomDock.classList.add('is-open');
+            placeRoomDock();
         }
     }
     refreshRoomHeader();
@@ -708,6 +759,164 @@ function scheduleRoomScene(messageId = null, manual = false) {
     return roomQueue;
 }
 
+/* --------------------------------------------------------- drag the room dock */
+
+function clampRoomPosition(left, top) {
+    if (!roomDock) {
+        return { left, top };
+    }
+    const rect = roomDock.getBoundingClientRect();
+    const width = rect.width || 380;
+    return {
+        left: Math.min(Math.max(0, left), Math.max(0, window.innerWidth - Math.min(width, 80))),
+        top: Math.min(Math.max(0, top), Math.max(0, window.innerHeight - 48)),
+    };
+}
+
+/**
+ * Positions the dock with explicit top/left pixels. SillyTavern's mobile layout
+ * puts a transform on <html>, which makes bottom/right anchoring of fixed
+ * elements resolve against a zero-height box — so the coordinates are computed here.
+ */
+function placeRoomDock() {
+    if (!roomDock) {
+        return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (vw <= 700) {
+        roomDock.classList.remove('is-dragged');
+        roomDock.style.left = '8px';
+        roomDock.style.width = `${Math.max(240, vw - 16)}px`;
+        roomDock.style.top = '0px';
+        const height = Math.min(roomDock.getBoundingClientRect().height || 320, Math.round(vh * 0.56));
+        roomDock.style.top = `${Math.max(8, vh - 70 - height)}px`;
+        return;
+    }
+
+    roomDock.style.width = 'min(380px, calc(100vw - 24px))';
+    const settings = getSettings();
+    const pos = settings.roomPos;
+    if (pos && typeof pos === 'object' && Number.isFinite(Number(pos.left)) && Number.isFinite(Number(pos.top))) {
+        const clamped = clampRoomPosition(Number(pos.left), Number(pos.top));
+        roomDock.classList.add('is-dragged');
+        roomDock.style.left = `${Math.round(clamped.left)}px`;
+        roomDock.style.top = `${Math.round(clamped.top)}px`;
+        return;
+    }
+
+    roomDock.classList.remove('is-dragged');
+    roomDock.style.top = '0px';
+    const rect = roomDock.getBoundingClientRect();
+    const width = rect.width || 380;
+    const height = rect.height || 360;
+    roomDock.style.left = `${Math.max(8, vw - width - 14)}px`;
+    roomDock.style.top = `${Math.max(8, vh - height - 86)}px`;
+}
+
+function makeRoomDraggable() {
+    if (!roomDock) {
+        return;
+    }
+    const header = roomDock.querySelector('.is-head');
+    if (!header) {
+        return;
+    }
+    let drag = null;
+
+    header.addEventListener('pointerdown', event => {
+        if (window.innerWidth <= 700 || event.button > 0 || event.target.closest('button')) {
+            return;
+        }
+        const rect = roomDock.getBoundingClientRect();
+        drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, id: event.pointerId };
+        roomDock.classList.add('is-dragging', 'is-dragged');
+        header.setPointerCapture?.(event.pointerId);
+        event.preventDefault();
+    });
+    header.addEventListener('pointermove', event => {
+        if (!drag || event.pointerId !== drag.id) {
+            return;
+        }
+        const settings = getSettings();
+        const clamped = clampRoomPosition(event.clientX - drag.dx, event.clientY - drag.dy);
+        roomDock.style.left = `${Math.round(clamped.left)}px`;
+        roomDock.style.top = `${Math.round(clamped.top)}px`;
+    });
+    const end = event => {
+        if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.id)) {
+            return;
+        }
+        drag = null;
+        roomDock.classList.remove('is-dragging');
+        const settings = getSettings();
+        const rect = roomDock.getBoundingClientRect();
+        settings.roomPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+        getContext().saveSettingsDebounced();
+    };
+    header.addEventListener('pointerup', end);
+    header.addEventListener('pointercancel', end);
+    window.addEventListener('resize', () => {
+        if (roomDock && roomDock.classList.contains('is-dragged')) {
+            placeRoomDock();
+        }
+    });
+}
+
+/* ------------------------------------------------------ from-card auto forge */
+
+const forgeTried = new Set();
+
+async function autoForgeIfNeeded() {
+    const settings = getSettings();
+    if (!settings.enabled || !settings.autoForge) {
+        return;
+    }
+    const context = getContext();
+    const character = context.characters?.[context.characterId];
+    const avatar = activeAvatar();
+    if (!character || !avatar || getOverride(settings)) {
+        return;
+    }
+    if (forgeTried.has(avatar)) {
+        return;
+    }
+    const chat = (context.chat || []).filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim());
+    // Only on the first exchange: greeting + the first user message.
+    if (chat.length > 2) {
+        return;
+    }
+    forgeTried.add(avatar);
+    try {
+        const { system, prompt } = buildForgePrompt({ character, userName: context.name1 || 'you' });
+        const raw = await callTextModel({
+            settings,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+            system,
+            prompt,
+            maxTokens: 420,
+        });
+        const result = parseForgeReply(raw);
+        if (!result.kind && !result.goal && !result.notes.length) {
+            return;
+        }
+        settings.characterOverrides[avatar] = {
+            enabled: true,
+            kind: result.kind || settings.kind,
+            goal: result.goal || settings.goal,
+            notes: result.notes.join('\n'),
+            auto: true,
+            at: Date.now(),
+        };
+        context.saveSettingsDebounced();
+        refreshInjection();
+        toastr.success(`Inner self built from ${character.name}'s card.`, 'Inner Selves');
+    } catch (error) {
+        console.error('[Inner Selves] Auto build from card failed', error);
+    }
+}
+
 /* -------------------------------------------------------------- settings drawer */
 
 function renderReadout() {
@@ -751,6 +960,8 @@ function bindSettingsPanel() {
     bindToggle('#is-inject-main', 'injectMainChat');
     bindToggle('#is-room-auto', 'roomAuto');
     bindToggle('#is-room-show', 'roomShow');
+    bindToggle('#is-room-effect', 'roomEffect');
+    bindToggle('#is-auto-forge', 'autoForge');
     bindToggle('#is-memory-enabled', 'memoryEnabled');
 
     document.querySelector('#is-summarize-now')?.addEventListener('click', () => {
@@ -1164,6 +1375,9 @@ async function bootstrap() {
         refreshInjection();
     });
     on('MESSAGE_RECEIVED', (messageId, type) => onMessageReceived(messageId, type));
+    on('MESSAGE_SENT', () => {
+        autoForgeIfNeeded();
+    });
     on('MESSAGE_SWIPED', () => {
         const settings = getSettings();
         if (!settings.enabled || !settings.roomAuto) {

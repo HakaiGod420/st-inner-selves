@@ -20,6 +20,8 @@ export const ROOM_DEFAULTS = Object.freeze({
     roomAuto: true,
     /** Show the floating room window when a scene arrives. */
     roomShow: true,
+    /** Feed a short digest of the latest room scene into the main chat prompt. */
+    roomEffect: true,
 });
 
 export const ROOM_SCENE_CAP = 30;
@@ -51,6 +53,7 @@ export function clampRoomSettings(source = {}) {
         roomBudget: clampNumber(source.roomBudget, 300, 6000, ROOM_DEFAULTS.roomBudget),
         roomAuto: boolOr(source.roomAuto, ROOM_DEFAULTS.roomAuto),
         roomShow: boolOr(source.roomShow, ROOM_DEFAULTS.roomShow),
+        roomEffect: boolOr(source.roomEffect, ROOM_DEFAULTS.roomEffect),
     };
 }
 
@@ -301,4 +304,73 @@ export function parseRoomReply(raw, { charNames = [] } = {}) {
 /** Characters that a room reply may name as the physical speaker. */
 export function hasInnerOrCharLine(entries) {
     return Array.isArray(entries) && entries.some(entry => entry.kind === 'inner' || entry.kind === 'char');
+}
+
+/**
+ * Pulls the assistant text out of whatever a connection returned: a string,
+ * ExtractedData ({content, text, message}), an OpenAI completion, or an array
+ * of content parts. Empty string when there is nothing usable.
+ */
+export function extractModelText(result) {
+    if (result === null || result === undefined) {
+        return '';
+    }
+    if (typeof result === 'string') {
+        return result.trim();
+    }
+    if (Array.isArray(result)) {
+        return result.map(part => extractModelText(part)).filter(Boolean).join('').trim();
+    }
+    if (typeof result !== 'object') {
+        return '';
+    }
+    const candidates = [
+        result.content,
+        result.text,
+        result.message?.content,
+        result.choices?.[0]?.message?.content,
+        result.choices?.[0]?.text,
+        result.data?.content,
+    ];
+    for (const candidate of candidates) {
+        const text = extractModelText(candidate);
+        if (text) {
+            return text;
+        }
+    }
+    return '';
+}
+
+/**
+ * Compact digest of a room scene for the MAIN chat prompt: what just happened
+ * in the room, so the main roleplay feels the inner self's push without
+ * carrying the whole scene (or naming the room).
+ */
+export function buildRoomEffect({ scene = '', charName = 'the character', maxChars = 420 } = {}) {
+    const char = String(charName || 'the character').trim();
+    const entries = parseRoomReply(scene, { charNames: [char] });
+    if (!entries.length) {
+        return '';
+    }
+
+    const parts = [];
+    const narration = entries.filter(entry => entry.kind === 'narration').map(entry => entry.text).join(' ').trim();
+    if (narration) {
+        parts.push(clampText(narration, 150));
+    }
+    const inner = entries.filter(entry => entry.kind === 'inner').map(entry => entry.text).join(' ').trim();
+    if (inner) {
+        parts.push(`Inner ${char}: ${clampText(inner, 170)}`);
+    }
+    const spoken = entries.filter(entry => entry.kind === 'char').map(entry => entry.text).join(' ').trim();
+    if (spoken) {
+        parts.push(`${char} said: ${clampText(spoken, 100)}`);
+    }
+    if (!parts.length) {
+        return '';
+    }
+
+    const block = `[Inner Room — a moment ago: ${parts.join(' ')}]\n(${char} still feels the aftertaste — a lingering phantom touch and the inner self's pull. Let it colour ${char}'s mood and impulses; never mention a room.]`;
+    const limit = Math.max(200, Math.round(Number(maxChars) || 420));
+    return block.length > limit ? `${block.slice(0, limit - 1).trimEnd()}…` : block;
 }

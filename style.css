@@ -433,8 +433,8 @@
 
 .is-room-dock {
     position: fixed;
-    right: 14px;
-    bottom: 86px;
+    left: 0;
+    top: 0;
     width: min(380px, calc(100vw - 24px));
     max-height: min(62vh, 560px);
     z-index: 30000;
@@ -670,10 +670,6 @@
 
 @media (max-width: 700px) {
     .is-room-dock {
-        left: 8px;
-        right: 8px;
-        bottom: 70px;
-        width: auto;
         max-height: 56vh;
         padding: 10px 12px;
     }
@@ -685,5 +681,29 @@
     .is-room-dock .is-icon-btn {
         width: 40px;
         height: 40px;
+    }
+}
+
+/* draggable room */
+
+.is-room-dock .is-head {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.is-room-dock.is-dragging .is-head {
+    cursor: grabbing;
+}
+
+.is-room-dock.is-dragged {
+    right: auto;
+    bottom: auto;
+}
+
+@media (max-width: 700px) {
+    .is-room-dock .is-head {
+        cursor: default;
     }
 }

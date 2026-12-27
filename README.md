@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-2.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-2.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="The floating Inner Room: narration, Inner Machi in purple italics and Machi speaking, next to the main chat" width="880">
@@ -27,7 +27,11 @@ character card.
 - **Inner Room, automatic.** After every character reply a short side scene is written and shown in a floating
   window (no typing from you, no extra chat log to manage). The inner self acts around the scene and touches `{{user}}`
   directly — a faint phantom pressure on the skin — while the physical character is limited to dialogue. There is
-  **Redo scene** and **Clear**; the room never asks you to type.
+  **Redo scene** and **Clear**; the room never asks you to type. **Drag it by its header** (desktop and tablet) and it
+  remembers where you put it; on phones it docks as a bottom sheet.
+- **The room feeds the main chat.** Every scene leaves a short digest — narration, the inner self's line, what the
+  character said — injected into the main prompt at depth 1 as a lingering aftertaste: the character feels the phantom
+  touch and the inner self's pull without the roleplay naming any room. Toggle: *Room scenes affect the main chat*.
 - **The main chat stays normal.** Inner voices are off in the main prompt by default, so roleplay is not flooded with
   thoughts. A **classic mode** switch brings the old behaviour back: inner-self rules injected at depth + `[IS Name]`
   lines rendered in color inside the main chat.
@@ -37,7 +41,9 @@ character card.
   verbatim, tune the length; **Summarize now** in the drawer, and the readout shows `X/Y msgs summarized`.
 - **Build inner self from card.** For any character, one click asks the room connection to read the card (description,
   personality, scenario, greeting, examples) and write a tailored **Kind**, **Goal** and **Character notes** for that
-  character alone. Overrides are stored per character; every other character keeps the global inner self.
+  character alone. It also runs **by itself on the first message** you send to a character that has no override yet
+  (*Build inner self from card on first message*). Overrides are stored per character; every other character keeps the
+  global inner self.
 - **Your prompt, editable.** *Kind*, *Goal*, *Rules* and *Format* are plain fields. The shipped default is the full
   adult Inner Selves ruleset, and `{{char}}` / `{{user}}` stay as macros — the extension fills them where needed.
 - **Cheap model friendly.** Room scenes, summaries and card builds all use one chosen **Connection Manager profile**
@@ -100,7 +106,14 @@ Also in the wand menu (opens the editor).
   rewrites the scene for the latest reply.
 - **How it is called:** *Room connection* = main chat connection, or any Connection Manager profile. Profile calls use
   `ConnectionManagerRequestService.sendRequest(profileId, messages, maxTokens, { includePreset: false,
-  includeInstruct: false })`; if a profile errors, that turn falls back to the main connection.
+  includeInstruct: false })`; if a profile errors or returns nothing, that turn falls back to the main connection. An
+  empty reply (a reasoning model can spend the whole small cap on thoughts) is retried once with a doubled cap before
+  the fallback, and the reply extractor accepts strings, `{content}`, `{text}`, `message.content`, OpenAI
+  `choices[0].message.content` and content-part arrays.
+- **Placement:** the dock is positioned with explicit pixel coordinates, so it stays on screen on tablets and in
+  SillyTavern's mobile layout (whose transformed `<html>` breaks plain `bottom/right` fixed anchoring). Dragging the
+  header moves it; the position is saved in settings and clamped to the viewport on resize. Phones (≤700px) get the
+  bottom sheet instead and dragging is disabled there.
 - **Token shape:** system prompt (rules + Kind + Goal + notes + pressure + memory) → one assistant message with the
   kept previous scenes → one user instruction to write the scene. Tail (main chat lines) rides inside the system
   message. Budget trimming drops the oldest scenes first. Measured with a light model: first scene ≈ 545 prompt
@@ -160,7 +173,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
 settings.html / modal.html / room.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (68)  memory.test.mjs (39)  forge.test.mjs (20)
+test/inner.test.mjs (53)  room.test.mjs (86)  memory.test.mjs (39)  forge.test.mjs (20)
 ```
 
 ```bash

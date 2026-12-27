@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -191,6 +191,37 @@ console.log('\nparseRoomReply');
     check('balanced lines stay separate', noSplit.length === 2 && noSplit[0].kind === 'inner' && noSplit[1].kind === 'char', JSON.stringify(noSplit));
     const charContinuation = parseRoomReply('[Machi] "Start.\nEnd."', { charNames: ['Machi'] });
     check('char lines swallow continuations too', charContinuation.length === 1 && charContinuation[0].kind === 'char' && charContinuation[0].text === '"Start.\nEnd."', JSON.stringify(charContinuation));
+}
+
+console.log('\nbuildRoomEffect');
+
+{
+    const scene = "A faint pressure settles on Jack's arm. Machi looks up from the counter.\n[IS Machi] \"Tell him already, he won't wait forever.\"\n[Machi] \"Stay out of this.\"";
+    const effect = buildRoomEffect({ scene, charName: 'Machi' });
+    check('effect header present', effect.startsWith('[Inner Room — a moment ago: '));
+    check('narration included', effect.includes('faint pressure settles'));
+    check('inner line included', effect.includes('Inner Machi:'));
+    check('spoken line included', effect.includes('Machi said:'));
+    check('tells main chat to feel it, not name it', effect.includes('never mention a room'));
+    check('stays compact', effect.length <= 420, String(effect.length));
+    const long = buildRoomEffect({ scene: 'x '.repeat(400) + '\n[IS Machi] ' + 'y '.repeat(400), charName: 'Machi', maxChars: 220 });
+    check('maxChars respected', long.length <= 220 && long.endsWith('…'), String(long.length));
+    check('empty scene gives no effect', buildRoomEffect({ scene: '', charName: 'Machi' }) === '');
+    check('works with only an inner line', buildRoomEffect({ scene: '[IS Machi] "Come here."', charName: 'Machi' }).includes('Inner Machi:'));
+    check('roomEffect is a default', ROOM_DEFAULTS.roomEffect === true);
+}
+
+console.log('\nextractModelText');
+
+{
+    check('plain string', extractModelText('  hello ') === 'hello');
+    check('content field', extractModelText({ content: 'hi' }) === 'hi');
+    check('text field', extractModelText({ text: 'hi' }) === 'hi');
+    check('message content', extractModelText({ message: { content: 'hi' } }) === 'hi');
+    check('choices completion', extractModelText({ choices: [{ message: { content: 'hi' } }] }) === 'hi');
+    check('content parts array', extractModelText([{ type: 'text', text: 'a' }, { text: 'b' }]) === 'ab');
+    check('empty values → empty', extractModelText({ content: '   ' }) === '' && extractModelText(null) === '' && extractModelText(undefined) === '');
+    check('reasoning-only object → empty', extractModelText({ reasoning: 'thinking…', content: '' }) === '');
 }
 
 if (failures) {
