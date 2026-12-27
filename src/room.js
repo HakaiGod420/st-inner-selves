@@ -18,8 +18,10 @@ export const ROOM_DEFAULTS = Object.freeze({
     roomBudget: 1400,
     /** Run the room by itself after every character reply. */
     roomAuto: true,
-    /** Show the floating room window when a scene arrives. */
-    roomShow: true,
+    /** Show the floating room window when a scene arrives (off by default — scenes render inline). */
+    roomShow: false,
+    /** Render each scene inside the main chat message it belongs to, as animated HTML. */
+    roomInline: true,
     /** Feed a short digest of the latest room scene into the main chat prompt. */
     roomEffect: true,
 });
@@ -53,6 +55,7 @@ export function clampRoomSettings(source = {}) {
         roomBudget: clampNumber(source.roomBudget, 300, 6000, ROOM_DEFAULTS.roomBudget),
         roomAuto: boolOr(source.roomAuto, ROOM_DEFAULTS.roomAuto),
         roomShow: boolOr(source.roomShow, ROOM_DEFAULTS.roomShow),
+        roomInline: boolOr(source.roomInline, ROOM_DEFAULTS.roomInline),
         roomEffect: boolOr(source.roomEffect, ROOM_DEFAULTS.roomEffect),
     };
 }
@@ -146,9 +149,10 @@ export function tailFromChat(chat, { charName = '', userName = '' } = {}, count 
 /**
  * Assembles the messages sent to the model.
  *
- * Order: system (with the main-chat tail appended) → previous scenes as one
- * assistant message → the task line. Oldest scenes are dropped first while the
- * prompt is over budget.
+ * Order: one system message (rules, memory, tail) and one user message that
+ * holds the previous scenes plus the task. Two messages with system → user is
+ * accepted by every provider (GLM, Gemini, Anthropic, OpenAI…). Oldest scenes
+ * are dropped first while the prompt is over budget.
  *
  * @returns {{messages: {role:string, content:string}[], tokens: number}}
  */
@@ -170,16 +174,24 @@ export function buildRoomMessages({ system, tail = [], scenes = [], historyLimit
         : [];
     const tailTask = String(task ?? '').trim() || 'Write the next Inner Room scene.';
 
-    const totalChars = () => systemContent.length + history.join('\n\n').length + tailTask.length;
-    while (history.length > 1 && totalChars() > budgetChars) {
+    const userMessage = () => {
+        const parts = [];
+        if (history.length) {
+            parts.push(['Previous scenes (for continuity only):', history.join('\n\n---\n\n')].join('\n'));
+        }
+        parts.push(tailTask);
+        return parts.join('\n\n');
+    };
+
+    const totalChars = () => systemContent.length + userMessage().length;
+    while (history.length && totalChars() > budgetChars) {
         history.shift();
     }
 
-    const messages = [{ role: 'system', content: systemContent }];
-    if (history.length) {
-        messages.push({ role: 'assistant', content: history.join('\n\n') });
-    }
-    messages.push({ role: 'user', content: tailTask });
+    const messages = [
+        { role: 'system', content: systemContent },
+        { role: 'user', content: userMessage() },
+    ];
 
     const tokens = estimateTokens(messages.map(message => message.content).join('\n'));
     return { messages, tokens };

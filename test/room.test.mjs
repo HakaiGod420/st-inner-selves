@@ -34,7 +34,7 @@ console.log('\nclampRoomSettings');
     check('non-numeric max tokens falls back', bad.roomMaxTokens === ROOM_DEFAULTS.roomMaxTokens);
     check('budget clamped high', bad.roomBudget === 6000);
     check('non-string profile falls back', bad.roomProfile === '');
-    check('booleans coerced', bad.roomAuto === false && bad.roomShow === true);
+    check('booleans coerced', bad.roomAuto === false && bad.roomShow === false && bad.roomInline === true);
     check('numeric strings are accepted', clampRoomSettings({ roomTail: '4' }).roomTail === 4);
     check('scene cap sane', ROOM_SCENE_CAP === 30);
 }
@@ -119,21 +119,20 @@ console.log('\nbuildRoomMessages');
         budgetTokens: 1400,
         task: 'Write the scene.',
     });
-    check('messages start with system', out.messages[0].role === 'system');
+    check('always exactly system + user (max provider compatibility)', out.messages.length === 2 && out.messages[0].role === 'system' && out.messages[1].role === 'user', JSON.stringify(out.messages.map(m => m.role)));
     check('tail rides inside the system message', out.messages[0].content.includes('Recent main chat') && out.messages[0].content.includes('Machi: Who is it?'));
-    check('previous scenes go in one assistant message', out.messages[1].role === 'assistant' && out.messages[1].content.includes('Old scene two.') && out.messages[1].content.includes('Old scene three.') && !out.messages[1].content.includes('Old scene one.'));
-    check('task is the last user message', out.messages[2].role === 'user' && out.messages[2].content === 'Write the scene.');
-    check('no user chat turns are sent', out.messages.length === 3);
+    check('previous scenes go inside the user message', out.messages[1].content.includes('Previous scenes') && out.messages[1].content.includes('Old scene two.') && out.messages[1].content.includes('Old scene three.') && !out.messages[1].content.includes('Old scene one.'));
+    check('task ends the user message', out.messages[1].content.endsWith('Write the scene.'));
     check('token count returned', out.tokens === estimateTokens(out.messages.map(m => m.content).join('\n')) && out.tokens > 0);
 
     const empty = buildRoomMessages({ system: 'SYS', scenes: [], task: 'T' });
-    check('no scenes leaves system + task', empty.messages.length === 2 && empty.messages[1].content === 'T');
+    check('no scenes leaves a plain task message', empty.messages.length === 2 && empty.messages[1].content === 'T');
     const noHistory = buildRoomMessages({ system: 'SYS', scenes, historyLimit: 0, task: 'T' });
-    check('history limit zero drops scenes', noHistory.messages.length === 2);
+    check('history limit zero drops scenes', noHistory.messages.length === 2 && noHistory.messages[1].content === 'T');
 
     const huge = Array.from({ length: 6 }, (_, index) => `Scene ${index} ` + 'word '.repeat(200));
     const trimmed = buildRoomMessages({ system: 'SYS', scenes: huge, historyLimit: 6, budgetTokens: 500, task: 'T' });
-    check('budget trims the oldest scenes first', trimmed.messages.length === 3 && trimmed.messages[1].content.includes('Scene 5') && !trimmed.messages[1].content.includes('Scene 0'), String(trimmed.messages[1]?.content.length));
+    check('budget trims the oldest scenes first', trimmed.messages[1].content.includes('Scene 5') && !trimmed.messages[1].content.includes('Scene 0'), String(trimmed.messages[1].content.length));
 }
 
 console.log('\nbuildRoomTranscript');
@@ -209,6 +208,7 @@ console.log('\nbuildRoomEffect');
     check('empty scene gives no effect', buildRoomEffect({ scene: '', charName: 'Machi' }) === '');
     check('works with only an inner line', buildRoomEffect({ scene: '[IS Machi] "Come here."', charName: 'Machi' }).includes('Inner Machi:'));
     check('roomEffect is a default', ROOM_DEFAULTS.roomEffect === true);
+    check('inline rendering is the default, floating window is not', ROOM_DEFAULTS.roomInline === true && ROOM_DEFAULTS.roomShow === false);
 }
 
 console.log('\nextractModelText');

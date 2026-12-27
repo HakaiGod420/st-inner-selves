@@ -5,10 +5,10 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-2.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-3.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
-<img src="docs/room.png" alt="The floating Inner Room: narration, Inner Machi in purple italics and Machi speaking, next to the main chat" width="880">
+<img src="docs/room.png" alt="A main chat reply with the Inner Room scene rendered inline underneath: narration, Inner Machi in purple italics and Machi speaking" width="880">
 
 </div>
 
@@ -24,11 +24,12 @@ character card.
 
 ## What it does
 
-- **Inner Room, automatic.** After every character reply a short side scene is written and shown in a floating
-  window (no typing from you, no extra chat log to manage). The inner self acts around the scene and touches `{{user}}`
-  directly — a faint phantom pressure on the skin — while the physical character is limited to dialogue. There is
-  **Redo scene** and **Clear**; the room never asks you to type. **Drag it by its header** (desktop and tablet) and it
-  remembers where you put it; on phones it docks as a bottom sheet.
+- **Inner Room, automatic, inside the reply.** After every character reply a short side scene is written and rendered
+  *inside that same main-chat message* as an animated HTML block (styled card, staggered fade-in lines; class names
+  start with `note-` so SillyTavern's sanitizer keeps them). Narration, `Inner <name>:` actions and speech in color, and
+  the physical character's dialogue. No popup, nothing to click, no typing from you. **Redo scene** and **Clear** live
+  in the drawer/editor; the old floating window is still available with *Show the floating room window too* (draggable,
+  remembers its position).
 - **The room feeds the main chat.** Every scene leaves a short digest — narration, the inner self's line, what the
   character said — injected into the main prompt at depth 1 as a lingering aftertaste: the character feels the phantom
   touch and the inner self's pull without the roleplay naming any room. Toggle: *Room scenes affect the main chat*.
@@ -100,7 +101,10 @@ Also in the wand menu (opens the editor).
 - **What happens:** after each assistant reply the extension queues one scene for that message. A scene is a short
   roleplay beat: narration, `[IS Machi]` lines (actions and speech — the inner self moving through the scene, touching
   and teasing you) and `[Machi]` lines (the physical character — dialogue only). Replies are parsed line by line;
-  multi-line quotes stay with their marker; unknown brackets stay narration.
+  multi-line quotes stay with their marker; unknown brackets stay narration. With *Show scenes inside the main chat*
+  (default on) the scene is injected into that message's rendered HTML by the message-formatter hook — the raw chat
+  text stays clean, and the message is re-rendered as soon as the scene arrives. If you prefer a separate window, turn
+  on *Show the floating room window too*.
 - **Where it lives:** scenes are stored per chat in chat metadata (cap 30 scenes; up to 8 shown, last 2 sent back to
   the model for continuity). Switching chats re-renders the room; **Clear** empties it for the open chat; **Redo scene**
   rewrites the scene for the latest reply.
@@ -110,6 +114,9 @@ Also in the wand menu (opens the editor).
   empty reply (a reasoning model can spend the whole small cap on thoughts) is retried once with a doubled cap before
   the fallback, and the reply extractor accepts strings, `{content}`, `{text}`, `message.content`, OpenAI
   `choices[0].message.content` and content-part arrays.
+- **Provider compatibility:** room, summary and card-build requests are always exactly one `system` + one `user`
+  message (previous scenes ride inside the user message), so strict providers such as GLM/Zhipu, Gemini and Anthropic
+  accept them; a cap rejected as too small is retried larger.
 - **Placement:** the dock is positioned with explicit pixel coordinates, so it stays on screen on tablets and in
   SillyTavern's mobile layout (whose transformed `<html>` breaks plain `bottom/right` fixed anchoring). Dragging the
   header moves it; the position is saved in settings and clamped to the viewport on resize. Phones (≤700px) get the
@@ -124,7 +131,7 @@ Also in the wand menu (opens the editor).
 - **When:** after each room scene (and on **Summarize now**) the extension checks whether at least *every N* messages
   past the summarized point are eligible (everything except the newest *keep* messages). If so it folds them into the
   running summary.
-- **What it sends:** the previous summary, the previous facts and the new messages as compact `Name: text` lines.
+- **What it sends:** the previous summary, the previous facts and the new messages as compact `Name: text` lines — each message that has a room scene also carries `[Inner Room: …]` so the memory keeps what the inner self did.
   The model must answer in `SUMMARY:` / `FACTS:` format; parsing tolerates missing labels, `-`, `*`, `•` and numbered
   facts, and caps facts at 12.
 - **What it stores:** `chat metadata → innerSelves.memory = { text, facts, upto, updatedAt }`. `upto` is how many of

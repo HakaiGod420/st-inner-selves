@@ -707,3 +707,36 @@
         cursor: default;
     }
 }
+
+/* inline room block inside a main chat message (class names start with note- so ST's sanitizer keeps them) */
+
+.note-is-room {
+    animation: isRoomIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.note-is-room .note-is-room-line {
+    animation: isRoomLine 0.5s ease both;
+}
+
+.note-is-room .note-is-room-line:nth-child(2) { animation-delay: 0.07s; }
+.note-is-room .note-is-room-line:nth-child(3) { animation-delay: 0.14s; }
+.note-is-room .note-is-room-line:nth-child(4) { animation-delay: 0.21s; }
+.note-is-room .note-is-room-line:nth-child(5) { animation-delay: 0.28s; }
+.note-is-room .note-is-room-line:nth-child(n + 6) { animation-delay: 0.34s; }
+
+@keyframes isRoomIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); filter: blur(2px); }
+    to { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes isRoomLine {
+    from { opacity: 0; transform: translateX(-6px); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-is-room,
+    .note-is-room .note-is-room-line {
+        animation: none;
+    }
+}

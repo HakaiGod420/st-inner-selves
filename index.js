@@ -28,6 +28,7 @@ import {
     buildRoomSystem,
     buildRoomTranscript,
     clampRoomSettings,
+    clampText,
     extractModelText,
     parseRoomReply,
     roomTask,
@@ -142,6 +143,9 @@ function patchSettings(patch) {
     getContext().saveSettingsDebounced();
     refreshInjection();
     renderReadout();
+    if ('roomInline' in patch || 'injectMainChat' in patch) {
+        refreshInlineMessages();
+    }
 }
 
 /* ------------------------------------------------------------ chat pressure */
@@ -238,6 +242,52 @@ function refreshInjection() {
 
 /* -------------------------------------------------------------- message hook */
 
+/** Re-renders character messages so inline room blocks appear, update or disappear. */
+function refreshInlineMessages() {
+    const context = getContext();
+    const chat = context.chat || [];
+    if (typeof context.updateMessageBlock !== 'function') {
+        return;
+    }
+    for (let index = chat.length - 1; index >= 0; index -= 1) {
+        const message = chat[index];
+        if (message && !message.is_user && !message.is_system) {
+            try {
+                context.updateMessageBlock(index, message);
+            } catch (error) {
+                /* message may not be rendered yet */
+            }
+        }
+    }
+}
+
+/** Animated HTML block that shows a room scene inside the main chat message it belongs to. */
+function inlineSceneHtml(sceneText, settings, charName) {
+    const entries = parseRoomReply(sceneText, { charNames: [charName] });
+    if (!entries.length) {
+        return '';
+    }
+    const tone = safeColor(settings.color, DEFAULT_COLOR);
+    const isHex6 = /^#[0-9a-f]{6}$/i.test(tone);
+    const border = isHex6 ? `${tone}73` : tone;
+    const tint = isHex6 ? `${tone}26` : 'rgba(143,75,255,0.14)';
+
+    const lines = entries.map(entry => {
+        if (entry.kind === 'inner') {
+            const label = settings.label.replace(/\{name\}/g, entry.name).replace(/\{char\}/g, entry.name);
+            const color = colorFor(entry.name, charName, settings.color, settings.autoColors);
+            const text = escapeHtml(entry.text).replace(/\n/g, '<br>');
+            return `<div class="note-is-room-line note-is-room-inner" style="margin:3px 0;"><span style="color:${color}"><i><b>${escapeHtml(label)}:</b> ${text}</i></span></div>`;
+        }
+        if (entry.kind === 'char') {
+            return `<div class="note-is-room-line note-is-room-char" style="margin:3px 0;"><b>${escapeHtml(entry.name)}:</b> ${escapeHtml(entry.text)}</div>`;
+        }
+        return `<div class="note-is-room-line note-is-room-narr" style="margin:3px 0;opacity:0.82;"><i>${escapeHtml(entry.text).replace(/\n/g, '<br>')}</i></div>`;
+    }).join('');
+
+    return `<div class="note-is-room" style="margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid ${border};background:linear-gradient(180deg, ${tint}, rgba(0,0,0,0.16));"><div class="note-is-room-head" style="font-size:0.7em;letter-spacing:0.14em;text-transform:uppercase;opacity:0.65;margin-bottom:4px;">✦ Inner Room</div><div class="note-is-room-body">${lines}</div></div>`;
+}
+
 function installFormatterHook() {
     const context = getContext();
     const addHook = context.messageFormatter?.addHook;
@@ -252,15 +302,31 @@ function installFormatterHook() {
             return mes;
         }
         const settings = getSettings();
-        if (!settings.enabled || !settings.injectMainChat) {
+        if (!settings.enabled) {
             return mes;
         }
-        return renderInnerMarkers(mes, {
-            color: settings.color,
-            label: settings.label,
-            primaryName: info.characterName ?? '',
-            autoColors: settings.autoColors,
-        });
+        const messageChar = String(info.characterName || info.ch_name || '').trim();
+        let output = mes;
+        if (settings.injectMainChat) {
+            output = renderInnerMarkers(output, {
+                color: settings.color,
+                label: settings.label,
+                primaryName: messageChar,
+                autoColors: settings.autoColors,
+            });
+        }
+        if (settings.roomInline && Number.isInteger(info.messageId) && info.messageId >= 0) {
+            const state = getChatState(false);
+            const scenes = state && Array.isArray(state.room) ? state.room : [];
+            const scene = scenes.find(item => Number(item.after) === info.messageId);
+            if (scene && scene.text) {
+                const block = inlineSceneHtml(scene.text, settings, messageChar);
+                if (block) {
+                    output += `\n\n${block}`;
+                }
+            }
+        }
+        return output;
     }, { stage: 'afterRegex', order: 50 });
 
     return true;
@@ -460,6 +526,7 @@ async function ensureRoomDock() {
             getContext().saveMetadataDebounced();
             refreshInjection();
         }
+        refreshInlineMessages();
         renderRoomLog();
         setRoomStatus('Cleared. New scenes appear after the next reply.');
     });
@@ -529,6 +596,11 @@ async function callTextModel({ settings, messages, system, prompt, maxTokens }) 
                     }
                     console.warn(`[Inner Selves] Empty reply from profile "${profile.name || profile.id}" at ${cap} tokens — retrying larger.`);
                 } catch (error) {
+                    const message = String(error?.message || error);
+                    if (cap === caps[0] && /max[_ ]?tokens|max output|at least|too small/i.test(message)) {
+                        console.warn('[Inner Selves] Profile rejected the small token cap — retrying larger.', message);
+                        continue;
+                    }
                     console.error('[Inner Selves] Connection profile call failed, falling back to the main connection', error);
                     toastr.warning('Connection profile failed — using the main chat connection this time.', 'Inner Selves');
                     break;
@@ -651,6 +723,9 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
             placeRoomDock();
         }
     }
+    if (settings.roomInline) {
+        refreshInlineMessages();
+    }
     refreshRoomHeader();
     renderRoomLog();
     if (roomDock) {
@@ -681,16 +756,21 @@ async function maybeSummarize({ manual = false } = {}) {
         return;
     }
     const context = getContext();
-    const chat = (context.chat || []).filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim());
+    const usable = [];
+    (context.chat || []).forEach((message, index) => {
+        if (message && !message.is_system && typeof message.mes === 'string' && message.mes.trim()) {
+            usable.push({ message, index });
+        }
+    });
     const state = getChatState(true);
     if (!state) {
         return;
     }
     const memory = state.memory && typeof state.memory === 'object' ? state.memory : {};
     const upto = Math.max(0, Math.round(Number(memory.upto) || 0));
-    let range = needsSummary({ total: chat.length, upto, keepRecent: settings.memoryKeepRecent, every: settings.memoryEvery });
+    let range = needsSummary({ total: usable.length, upto, keepRecent: settings.memoryKeepRecent, every: settings.memoryEvery });
     if (!range && manual) {
-        const eligible = Math.max(0, chat.length - settings.memoryKeepRecent);
+        const eligible = Math.max(0, usable.length - settings.memoryKeepRecent);
         if (eligible - upto >= 2) {
             range = { from: upto, to: eligible };
         }
@@ -703,7 +783,12 @@ async function maybeSummarize({ manual = false } = {}) {
     }
 
     const { charName, userName } = roomNames();
-    const lines = chat.slice(range.from, range.to).map(message => summaryLine(message, { charName, userName, maxChars: 600 }));
+    const scenes = getRoomScenes(false);
+    const lines = usable.slice(range.from, range.to).map(({ message, index }) => {
+        const base = summaryLine(message, { charName, userName, maxChars: 600 });
+        const scene = scenes.find(item => Number(item.after) === index);
+        return scene && scene.text ? `${base} [Inner Room: ${clampText(scene.text, 170)}]` : base;
+    });
     const { system, prompt } = buildSummaryRequest({
         prevSummary: memory.text || '',
         prevFacts: memory.facts || [],
@@ -960,6 +1045,7 @@ function bindSettingsPanel() {
     bindToggle('#is-inject-main', 'injectMainChat');
     bindToggle('#is-room-auto', 'roomAuto');
     bindToggle('#is-room-show', 'roomShow');
+    bindToggle('#is-room-inline', 'roomInline');
     bindToggle('#is-room-effect', 'roomEffect');
     bindToggle('#is-auto-forge', 'autoForge');
     bindToggle('#is-memory-enabled', 'memoryEnabled');
