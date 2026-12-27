@@ -593,3 +593,16 @@ export function parseWeaveState(raw) {
     }
     return { text: cleaned.join('\n').trim(), state };
 }
+
+
+/**
+ * Rewrites every inner-self marker in the text to the inner-self card's own name:
+ * [IS Machi] / [IS: Machi] / [IS Inner Machi] → [IS Mira].
+ */
+export function normalizeInnerMarkers(text, innerName) {
+    const name = String(innerName ?? '').replace(/[\[\]\r\n]/g, ' ').trim();
+    if (!name) {
+        return String(text ?? '');
+    }
+    return String(text ?? '').replace(/\[IS[:\s\-–—]+([^\]]+?)\]/gi, () => `[IS ${name}]`);
+}

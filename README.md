@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-4.0.3-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-5.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
@@ -16,9 +16,9 @@
 
 ## What it is
 
-The main chat stays clean: the character talks, acts and remembers. Their inner self lives in the **Inner Room** — a
-floating side window that runs by itself after every reply, where the inner self moves around the scene, touches you
-and speaks while the physical character can only speak back. Old chat is folded into a running **memory** so long
+The main chat stays one clean roleplay: the character talks, acts and remembers — and between the lines of every reply
+their inner self slips in as a styled, animated beat: a small tinted bubble with its own name, colour and mood, touching
+you as a faint phantom pressure while the character answers. No popup, no separate window. Old chat is folded into a running **memory** so long
 stories keep their facts without carrying every message. A **from-card** builder writes a tailored inner self for any
 character card.
 
@@ -28,8 +28,10 @@ character card.
   connection) receives that finished reply and inserts short inner-self beats **between its lines** — a paragraph
   happens, the inner self speaks and reaches out, the character answers and acts, then the original reply continues.
   The woven text replaces the main message itself and reads as one continuous roleplay; inner-self lines are marked
-  `[IS <InnerName>]` and rendered in color and italics inline (message-formatter hook, no popup, no box, nothing to
-  click). While the second pass runs, the message shows a small animated pill — *Weaving inner self* with pulsing dots
+  `[IS <InnerName>]` — always rewritten to the inner-self card's own name — and drawn by the message-formatter hook as a
+  compact animated bubble (`note-is-beat`: tinted gradient, accent border, ✦ name header, colored italic `Inner Mira:`
+  line, staggered fade-in) sitting between the prose paragraphs, not pasted into the text. Tolerates markdown wrappers
+  (`**`, `_`, `>`) around markers and markers mid-line. There is no popup, no floating dock, nothing to click. While the second pass runs, the message shows a small animated pill — *Weaving inner self* with pulsing dots
   (`docs/weaving.png`) — that vanishes when the woven text lands. Every original line is kept word for word — a weave
   that rewrites the reply is retried once; acceptance is tolerant of emphasis, punctuation and line re-wrapping
   (word-in-order check), and if the model still alters the text its inner beats are spliced into the untouched
@@ -56,8 +58,8 @@ character card.
 - **Token-smart.** Room calls send one compact system prompt (room rules + Kind/Goal + optional notes, pressure line
   and memory when present), the newest few main-chat lines and at most a couple of previous scenes; oldest is trimmed
   to the prompt budget. Reply cap and budget are adjustable and the status line shows the last estimate.
-- **Mobile, tablet, desktop.** The room docks bottom-right on desktop and becomes a bottom sheet on phones; the editor
-  reflows to one column with 16px inputs.
+- **Mobile, tablet, desktop.** Beats flow with the message, so layouts just work everywhere; the editor reflows to one
+  column with 16px inputs.
 - **No keys, no dependencies, no build step.**
 
 <img src="docs/chat.png" alt="Main chat with no inner-voice markup — the roleplay stays clean" width="820">
@@ -86,7 +88,6 @@ hook introduced in 1.19.
 *Extensions* drawer → **Inner Selves**:
 
 - **Enabled** — master switch.
-- **Open Inner Room** — shows the floating room (docks bottom-right; bottom sheet on mobile).
 - **Edit kind, goal & rules** — the editor: Kind, Goal, Rules, Format; *Look & injection* (classic-mode color, label,
   depth, pressure); **This character** (custom toggle, **Build inner self from card**, Character notes); *Inner Room*
   (connection, main-chat lines in context, previous scenes, reply cap, prompt budget); *Chat memory* (every N, keep
@@ -106,10 +107,9 @@ Also in the wand menu (opens the editor).
   and teasing you) and `[Machi]` lines (the physical character — dialogue only). Replies are parsed line by line;
   multi-line quotes stay with their marker; unknown brackets stay narration. With *Show scenes inside the main chat*
   (default on) the scene is injected into that message's rendered HTML by the message-formatter hook — the raw chat
-  text stays clean, and the message is re-rendered as soon as the scene arrives. If you prefer a separate window, turn
-  on *Show the floating room window too*.
+  text stays clean, and the message is re-rendered as soon as the scene arrives.
 - **Where it lives:** scenes are stored per chat in chat metadata (cap 30 scenes; up to 8 shown, last 2 sent back to
-  the model for continuity). Switching chats re-renders the room; **Clear** empties it for the open chat; **Redo scene**
+  the model for continuity). The floating dock is gone; scenes still restore with **Clear** in the drawer; **Redo**
   rewrites the scene for the latest reply.
 - **How it is called:** *Room connection* = main chat connection, or any Connection Manager profile. Profile calls use
   `ConnectionManagerRequestService.sendRequest(profileId, messages, maxTokens, { includePreset: false,
@@ -118,10 +118,6 @@ Also in the wand menu (opens the editor).
   the fallback, and the reply extractor accepts strings, `{content}`, `{text}`, `message.content`, OpenAI
   `choices[0].message.content` and content-part arrays.
 - **Provider compatibility:** every inner call is exactly one `system` + one `user` message, so strict providers (GLM/Zhipu, Gemini, Anthropic…) accept them. Room connections pick the profile's API type: text-completion profiles get a plain prompt with their instruct preset, chat profiles first try without preset/instruct and then with the profile's preset as a fallback; if the profile still fails the main chat connection is used and a toast says so.
-- **Placement:** the dock is positioned with explicit pixel coordinates, so it stays on screen on tablets and in
-  SillyTavern's mobile layout (whose transformed `<html>` breaks plain `bottom/right` fixed anchoring). Dragging the
-  header moves it; the position is saved in settings and clamped to the viewport on resize. Phones (≤700px) get the
-  bottom sheet instead and dragging is disabled there.
 - **Token shape:** system prompt (rules + Kind + Goal + notes + pressure + memory) → one assistant message with the
   kept previous scenes → one user instruction to write the scene. Tail (main chat lines) rides inside the system
   message. Budget trimming drops the oldest scenes first. Measured with a light model: first scene ≈ 545 prompt
@@ -179,9 +175,9 @@ src/inner.js    pure logic: default prompt blocks, tiers, marker renderer, color
 src/room.js     pure logic: room scene prompt, token-budgeted request, scene parser
 src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory injection
 src/forge.js    pure logic: card field reader, from-card prompt/parser
-index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
-settings.html / modal.html / room.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (118)  memory.test.mjs (39)  forge.test.mjs (25)
+index.js        SillyTavern glue: settings, overrides, weave, beat HTML renderer, memory, forge, editor
+settings.html / modal.html / style.css
+test/inner.test.mjs (53)  room.test.mjs (121)  memory.test.mjs (39)  forge.test.mjs (25)
 ```
 
 ```bash

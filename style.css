@@ -798,3 +798,33 @@
 @media (prefers-reduced-motion: reduce) {
     .note-is-weaving-dots i { animation: none; opacity: 0.6; }
 }
+
+
+/* woven inner-self beat bubble (inline .note-is-beat elements are styled inline; animations live here) */
+
+.note-is-beat {
+    animation: isBeatIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.note-is-beat-line {
+    animation: isBeatLine 0.5s ease both;
+}
+
+.note-is-beat-line:nth-child(2) { animation-delay: 0.05s; }
+.note-is-beat-line:nth-child(3) { animation-delay: 0.12s; }
+.note-is-beat-line:nth-child(4) { animation-delay: 0.19s; }
+
+@keyframes isBeatIn {
+    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes isBeatLine {
+    from { opacity: 0; transform: translateX(-5px); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-is-beat,
+    .note-is-beat-line { animation: none; }
+}

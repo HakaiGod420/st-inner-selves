@@ -36,6 +36,7 @@ import {
     buildRoomTranscript,
     clampRoomSettings,
     clampText,
+    normalizeInnerMarkers,
     spliceBeats,
     extractModelText,
     parseRoomReply,
@@ -290,6 +291,70 @@ function refreshInjection() {
 
 /* -------------------------------------------------------------- message hook */
 
+/* ------------------------------------------------------------ inner beat HTML */
+
+function beatTone(name, charName, settings) {
+    return colorFor(name, charName, settings.color, settings.autoColors);
+}
+
+function buildBeatHtml(rows, settings, charName) {
+    const primary = rows[0]?.name || '';
+    const accent = beatTone(primary, charName, settings);
+    const hex = /^#[0-9a-f]{6}$/i.test(accent);
+    const border = hex ? `${accent}73` : accent;
+    const tint = hex ? `${accent}24` : 'rgba(143,75,255,0.14)';
+    const headerName = primary || escapeHtml(settings.label || 'Inner self');
+    const lines = rows.map(row => {
+        const tone = beatTone(row.name, charName, settings);
+        const label = String(settings.label || 'Inner {name}').replace(/\{name\}/g, row.name).replace(/\{char\}/g, row.name);
+        const text = escapeHtml(row.text).replace(/\n/g, '<br>');
+        return `<div class="note-is-beat-line" style="margin:2px 0;"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${text}</i></span></div>`;
+    }).join('');
+    return `<div class="note-is-beat" style="margin:10px 0;padding:9px 12px 9px 14px;border-radius:12px;border:1px solid ${border};border-left:3px solid ${accent};background:linear-gradient(135deg, ${tint}, rgba(0,0,0,0.14));"><div class="note-is-beat-head" style="font-size:0.68em;letter-spacing:0.14em;text-transform:uppercase;opacity:0.62;margin-bottom:3px;">✦ ${escapeHtml(headerName)}</div>${lines}</div>`;
+}
+
+/**
+ * Renders woven inner-self lines as compact animated bubbles between the reply's prose lines.
+ * Tolerates markdown wrappers around the marker (*, _, **, >, backticks), a colon after it,
+ * and markers that appear mid-line. Uses the inner-self card name for the label.
+ */
+function renderWovenHtml(mes, settings, charName) {
+    const innerName = String(effectivePrompt(settings).innerName || '').trim();
+    const stripName = raw => String(raw || '').replace(/[\[\]*_`]/g, '').replace(/^IS[:\s\-–—]*/i, '').trim();
+    const lines = String(mes ?? '').replace(/\r/g, '').split('\n');
+    const out = [];
+    let beat = [];
+    const flush = () => {
+        if (!beat.length) {
+            return;
+        }
+        out.push('', buildBeatHtml(beat, settings, charName), '');
+        beat = [];
+    };
+    for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        const unwrapped = trimmed.replace(/^[\s>*_`]+/, '').replace(/^\[IS/i, '[IS');
+        const lead = /^\[IS[:\s\-–—]+([^\]]+?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(unwrapped);
+        if (lead) {
+            const name = innerName || stripName(lead[1]);
+            beat.push({ name, text: lead[2].replace(/[*_`\s]+$/, '').trim() });
+            continue;
+        }
+        const inline = /^(.*?\S)\s*\[IS[:\s\-–—]+([^\]]+?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(trimmed);
+        if (inline) {
+            flush();
+            out.push(inline[1].trim());
+            const name = innerName || stripName(inline[2]);
+            beat.push({ name, text: inline[3].replace(/[*_`\s]+$/, '').trim() });
+            continue;
+        }
+        flush();
+        out.push(rawLine);
+    }
+    flush();
+    return out.join('\n');
+}
+
 function installFormatterHook() {
     const context = getContext();
     const addHook = context.messageFormatter?.addHook;
@@ -312,12 +377,7 @@ function installFormatterHook() {
             return mes;
         }
         const messageChar = String(info.characterName || info.ch_name || '').trim();
-        return renderInnerMarkers(text, {
-            color: settings.color,
-            label: settings.label,
-            primaryName: messageChar,
-            autoColors: settings.autoColors,
-        });
+        return renderWovenHtml(text, settings, messageChar);
     }, { stage: 'afterRegex', order: 50 });
 
     return true;
@@ -366,7 +426,6 @@ function onMessageReceived(messageId, type = 'normal') {
 
 let roomBusy = false;
 let roomQueue = Promise.resolve();
-let roomDock = null;
 
 function roomNames() {
     const context = getContext();
@@ -406,156 +465,6 @@ function getRoomScenes(create = false) {
         state.room = [];
     }
     return state.room;
-}
-
-function roomConnectionLabel(settings) {
-    const profiles = getContext().extensionSettings?.connectionManager?.profiles ?? [];
-    const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
-    if (profile) {
-        return `profile: ${profile.name || 'Connection profile'}`;
-    }
-    if (settings.roomProfile) {
-        return 'main connection (profile missing)';
-    }
-    return 'main connection';
-}
-
-function roomEntriesHtml(scene, settings, charName) {
-    const entries = parseRoomReply(scene.text, { charNames: [charName] });
-    const body = entries.length ? entries : [{ kind: 'narration', text: String(scene.text || '') }];
-
-    return body.map(entry => {
-        if (entry.kind === 'inner') {
-            const label = settings.label.replace(/\{name\}/g, entry.name).replace(/\{char\}/g, entry.name);
-            const tone = colorFor(entry.name, charName, settings.color, settings.autoColors);
-            const text = escapeHtml(entry.text).replace(/\n/g, '<br>');
-            return `<div class="is-room-turn is-inner"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${text}</i></span></div>`;
-        }
-        if (entry.kind === 'char') {
-            return `<div class="is-room-turn is-char"><b>${escapeHtml(entry.name)}:</b> ${escapeHtml(entry.text)}</div>`;
-        }
-        return `<div class="is-room-turn is-narr"><i>${escapeHtml(entry.text).replace(/\n/g, '<br>')}</i></div>`;
-    }).join('');
-}
-
-function renderRoomLog() {
-    if (!roomDock) {
-        return;
-    }
-    const log = roomDock.querySelector('#is-room-log');
-    if (!log) {
-        return;
-    }
-    const settings = getSettings();
-    const { charName } = roomNames();
-    const scenes = getRoomScenes(false);
-
-    if (!scenes.length) {
-        log.innerHTML = '<div class="is-room-empty">The room is quiet.<br><span>Inner selves show up here after the next reply.</span></div>';
-        return;
-    }
-
-    log.innerHTML = scenes.slice(-8).map(scene => `<div class="is-room-scene" data-after="${Number(scene.after) || 0}">${roomEntriesHtml(scene, settings, charName)}</div>`).join('');
-    log.scrollTop = log.scrollHeight;
-}
-
-function setRoomStatus(text) {
-    if (!roomDock) {
-        return;
-    }
-    const status = roomDock.querySelector('#is-room-status');
-    if (status) {
-        status.textContent = text || '';
-    }
-}
-
-function refreshRoomHeader() {
-    if (!roomDock) {
-        return;
-    }
-    const settings = getSettings();
-    const { charName, userName } = roomNames();
-    const sub = roomDock.querySelector('#is-room-sub');
-    if (sub) {
-        sub.textContent = `A quiet space inside ${charName}'s head. Inner ${charName} acts while ${charName} speaks — running by itself after each reply.`;
-    }
-    const cast = roomDock.querySelector('#is-room-cast');
-    if (cast) {
-        cast.innerHTML = [
-            `<span class="is-room-chip"><i class="is-room-dot" style="background:${safeColor(settings.color, DEFAULT_COLOR)}"></i>Inner ${escapeHtml(charName)}</span>`,
-            `<span class="is-room-chip">${escapeHtml(charName)}</span>`,
-            `<span class="is-room-chip is-room-chip-user">${escapeHtml(userName)}</span>`,
-        ].join('');
-    }
-}
-
-function closeRoom() {
-    if (!roomDock) {
-        return;
-    }
-    roomDock.classList.remove('is-open');
-    roomDock.hidden = true;
-}
-
-async function ensureRoomDock() {
-    if (roomDock && roomDock.isConnected) {
-        return roomDock;
-    }
-    const html = await renderExtensionTemplateAsync(EXTENSION_FOLDER, 'room');
-    const host = document.createElement('div');
-    host.innerHTML = html.trim();
-    roomDock = host.firstElementChild;
-    roomDock.hidden = true;
-    document.body.append(roomDock);
-
-    roomDock.querySelector('#is-room-close')?.addEventListener('click', () => closeRoom());
-    roomDock.querySelector('#is-room-clear')?.addEventListener('click', () => {
-        restoreOriginals();
-        const state = getChatState(true);
-        if (state) {
-            state.room = [];
-            delete state.roomEffect;
-            getContext().saveMetadataDebounced();
-            refreshInjection();
-        }
-        renderRoomLog();
-        setRoomStatus('Cleared — replies restored to their originals.');
-    });
-    roomDock.querySelector('#is-room-refresh')?.addEventListener('click', () => {
-        if (roomBusy) {
-            return;
-        }
-        scheduleRoomScene(null, true);
-    });
-    roomDock.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
-            closeRoom();
-        }
-    });
-
-    refreshRoomHeader();
-    renderRoomLog();
-    makeRoomDraggable();
-    placeRoomDock();
-    return roomDock;
-}
-
-async function openRoom() {
-    const { charName } = roomNames();
-    if (!charName) {
-        toastr.warning('Open a character chat first.', 'Inner Selves');
-        return;
-    }
-    const settings = getSettings();
-    await ensureRoomDock();
-    roomDock.hidden = false;
-    roomDock.classList.add('is-open');
-    placeRoomDock();
-    refreshRoomHeader();
-    renderRoomLog();
-    if (!roomDock.querySelector('#is-room-status')?.textContent) {
-        setRoomStatus(`Woven into each reply · ${settings.roomMaxTokens > 0 ? `cap ${settings.roomMaxTokens} tokens` : 'no token cap'} · ${roomConnectionLabel(settings)}`);
-    }
 }
 
 /**
@@ -742,9 +651,6 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         return { request, transcript };
     };
 
-    if (roomDock) {
-        setRoomStatus('Weaving the inner self into the reply…');
-    }
     showWeaveIndicator(target);
 
     const maxTokens = Number(settings.roomMaxTokens) > 0 ? Number(settings.roomMaxTokens) : null;
@@ -761,7 +667,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
             const parsed = parseWeaveState(stripCodeFence(raw).trim());
             const candidate = parsed.text;
             if (candidate && weaveKeepsOriginal(candidate, original) && hasInnerBeat(candidate)) {
-                merged = candidate;
+                merged = innerName ? normalizeInnerMarkers(candidate, innerName) : candidate;
                 nextCard = parsed.state;
                 break;
             }
@@ -778,7 +684,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         if (!merged && fallbackBeats) {
             const salvaged = spliceBeats(original, fallbackBeats);
             if (weaveKeepsOriginal(salvaged, original) && hasInnerBeat(salvaged)) {
-                merged = salvaged;
+                merged = innerName ? normalizeInnerMarkers(salvaged, innerName) : salvaged;
                 nextCard = fallbackState;
                 console.warn('[Inner Selves] Weave salvaged: inner beats inserted into the untouched original.');
                 toastr.info('Inner self woven in around your reply — the original text was kept exact.', 'Inner Selves');
@@ -789,9 +695,6 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         console.error('[Inner Selves] Weave failed', error);
         if (manual) {
             toastr.error(String(error?.message || error), 'Inner Selves');
-        }
-        if (roomDock) {
-            setRoomStatus('The inner self stayed quiet — the reply was left as it was.');
         }
         return;
     }
@@ -807,9 +710,6 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         }
         if (manual) {
             toastr.warning('Weave kept rewriting the reply — left the original untouched.', 'Inner Selves');
-        }
-        if (roomDock) {
-            setRoomStatus('No weave this time — the reply is unchanged.');
         }
         return;
     }
@@ -855,20 +755,8 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
     } catch (error) { /* not rendered yet */ }
     refreshInjection();
 
-    if (settings.roomShow) {
-        await ensureRoomDock();
-        if (roomDock) {
-            roomDock.hidden = false;
-            roomDock.classList.add('is-open');
-            placeRoomDock();
-        }
-    }
-    refreshRoomHeader();
-    renderRoomLog();
-    if (roomDock) {
-        const inTokens = buildRequest(buildWeaveTask({ mainReply: original, charName, userName, innerName })).request.tokens;
-        setRoomStatus(`woven into message ${target + 1} · ~${inTokens} tokens in · ${roomConnectionLabel(settings)}`);
-    }
+    const inTokens = buildRequest(buildWeaveTask({ mainReply: original, charName, userName, innerName })).request.tokens;
+    console.debug(`[Inner Selves] Woven into message ${target + 1} · ~${inTokens} tokens in`);
 
     await maybeSummarize({ manual: false });
 }
@@ -1010,111 +898,6 @@ function scheduleRoomScene(messageId = null, manual = false) {
     return roomQueue;
 }
 
-/* --------------------------------------------------------- drag the room dock */
-
-function clampRoomPosition(left, top) {
-    if (!roomDock) {
-        return { left, top };
-    }
-    const rect = roomDock.getBoundingClientRect();
-    const width = rect.width || 380;
-    return {
-        left: Math.min(Math.max(0, left), Math.max(0, window.innerWidth - Math.min(width, 80))),
-        top: Math.min(Math.max(0, top), Math.max(0, window.innerHeight - 48)),
-    };
-}
-
-/**
- * Positions the dock with explicit top/left pixels. SillyTavern's mobile layout
- * puts a transform on <html>, which makes bottom/right anchoring of fixed
- * elements resolve against a zero-height box — so the coordinates are computed here.
- */
-function placeRoomDock() {
-    if (!roomDock) {
-        return;
-    }
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    if (vw <= 700) {
-        roomDock.classList.remove('is-dragged');
-        roomDock.style.left = '8px';
-        roomDock.style.width = `${Math.max(240, vw - 16)}px`;
-        roomDock.style.top = '0px';
-        const height = Math.min(roomDock.getBoundingClientRect().height || 320, Math.round(vh * 0.56));
-        roomDock.style.top = `${Math.max(8, vh - 70 - height)}px`;
-        return;
-    }
-
-    roomDock.style.width = 'min(380px, calc(100vw - 24px))';
-    const settings = getSettings();
-    const pos = settings.roomPos;
-    if (pos && typeof pos === 'object' && Number.isFinite(Number(pos.left)) && Number.isFinite(Number(pos.top))) {
-        const clamped = clampRoomPosition(Number(pos.left), Number(pos.top));
-        roomDock.classList.add('is-dragged');
-        roomDock.style.left = `${Math.round(clamped.left)}px`;
-        roomDock.style.top = `${Math.round(clamped.top)}px`;
-        return;
-    }
-
-    roomDock.classList.remove('is-dragged');
-    roomDock.style.top = '0px';
-    const rect = roomDock.getBoundingClientRect();
-    const width = rect.width || 380;
-    const height = rect.height || 360;
-    roomDock.style.left = `${Math.max(8, vw - width - 14)}px`;
-    roomDock.style.top = `${Math.max(8, vh - height - 86)}px`;
-}
-
-function makeRoomDraggable() {
-    if (!roomDock) {
-        return;
-    }
-    const header = roomDock.querySelector('.is-head');
-    if (!header) {
-        return;
-    }
-    let drag = null;
-
-    header.addEventListener('pointerdown', event => {
-        if (window.innerWidth <= 700 || event.button > 0 || event.target.closest('button')) {
-            return;
-        }
-        const rect = roomDock.getBoundingClientRect();
-        drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, id: event.pointerId };
-        roomDock.classList.add('is-dragging', 'is-dragged');
-        header.setPointerCapture?.(event.pointerId);
-        event.preventDefault();
-    });
-    header.addEventListener('pointermove', event => {
-        if (!drag || event.pointerId !== drag.id) {
-            return;
-        }
-        const settings = getSettings();
-        const clamped = clampRoomPosition(event.clientX - drag.dx, event.clientY - drag.dy);
-        roomDock.style.left = `${Math.round(clamped.left)}px`;
-        roomDock.style.top = `${Math.round(clamped.top)}px`;
-    });
-    const end = event => {
-        if (!drag || (event && event.pointerId !== undefined && event.pointerId !== drag.id)) {
-            return;
-        }
-        drag = null;
-        roomDock.classList.remove('is-dragging');
-        const settings = getSettings();
-        const rect = roomDock.getBoundingClientRect();
-        settings.roomPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
-        getContext().saveSettingsDebounced();
-    };
-    header.addEventListener('pointerup', end);
-    header.addEventListener('pointercancel', end);
-    window.addEventListener('resize', () => {
-        if (roomDock && roomDock.classList.contains('is-dragged')) {
-            placeRoomDock();
-        }
-    });
-}
-
 /* ------------------------------------------------------ from-card auto forge */
 
 const forgeTried = new Set();
@@ -1200,7 +983,6 @@ function bindSettingsPanel() {
     }
 
     document.querySelector('#is-edit')?.addEventListener('click', () => openEditor());
-    document.querySelector('#is-open-room')?.addEventListener('click', () => openRoom());
 
     const bindToggle = (selector, key) => {
         const input = document.querySelector(selector);
@@ -1212,7 +994,6 @@ function bindSettingsPanel() {
     };
     bindToggle('#is-inject-main', 'injectMainChat');
     bindToggle('#is-room-auto', 'roomAuto');
-    bindToggle('#is-room-show', 'roomShow');
     bindToggle('#is-room-weave', 'roomWeave');
     bindToggle('#is-auto-forge', 'autoForge');
     bindToggle('#is-memory-enabled', 'memoryEnabled');
@@ -1641,11 +1422,6 @@ async function bootstrap() {
         refreshInjection();
         renderReadout();
         updateMemoryReadout();
-        if (roomDock) {
-            refreshRoomHeader();
-            renderRoomLog();
-            setRoomStatus('');
-        }
         roomQueue = Promise.resolve();
     };
     on('CHAT_CHANGED', onChatSwitch);

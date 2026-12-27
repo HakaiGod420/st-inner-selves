@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, normalizeInnerMarkers, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -291,6 +291,15 @@ console.log('\nweave tolerance & salvage');
     check('splice includes the beats', spliced.includes('[IS Mira]') && spliced.includes('Not yet.'));
     check('splice inserts between lines, not at the end', !spliced.endsWith('Not yet.') && spliced.split('\n').length === 4);
     check('splice with empty beats returns original', spliceBeats(original, '') === original);
+}
+
+
+console.log('\nnormalizeInnerMarkers');
+
+{
+    check('rewrites every marker to the inner name', normalizeInnerMarkers('A\n[IS Machi] hi\n[IS: Machi] yo\n[IS Inner Machi] hey', 'Mira') === 'A\n[IS Mira] hi\n[IS Mira] yo\n[IS Mira] hey');
+    check('leaves other brackets alone', normalizeInnerMarkers('She said [photos] softly.', 'Mira') === 'She said [photos] softly.');
+    check('empty inner name is a no-op', normalizeInnerMarkers('[IS Machi] hi', '') === '[IS Machi] hi');
 }
 
 if (failures) {
