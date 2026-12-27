@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it wants you.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/github/v/release/HakaiGod420/st-inner-selves?style=flat-square&color=2f3640)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-1.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/chat.png" alt="Inner Machi lines rendered in purple italics under the character's reply" width="880">
@@ -49,6 +49,9 @@ holds the inner self.
 <img src="docs/editor.png" alt="The Inner Selves editor: Kind, Goal, Rules and Format fields with preview" width="820">
 <img src="docs/mobile.png" alt="The same editor on a phone-sized viewport" width="260">
 
+<sub>Screenshots use a lightly edited sample prompt to keep the page clean. The shipped default is the full Inner Selves
+ruleset — every field is yours to change.</sub>
+
 ## Install
 
 **From the repo** — *Extensions* → *Install Extension* → paste:
@@ -85,7 +88,7 @@ With default settings the whole thing is one message like this (abridged):
 ```
 [Inner Selves]
 Who they are: Inner selves keep the same core personality as their physical counterpart, but they are more
-uninhibited, blunt, and sexually forward. …
+uninhibited, blunt and forward. …
 What they want: Every inner self is exclusively and intensely in love with {{user}}. …
 How it works: Inner selves have existed alongside their physical counterpart since birth. …
 How to write it: … Inner-self lines sit on their own line and start with a marker: [IS {{char}}] …
@@ -103,15 +106,15 @@ The model writes:
 
 ```
 Machi sets the bag down. Her fingers dig into the paper.
-[IS Machi] "Fuck, he's got the photos. Just admit it already."
-"Photos? From one of my events?"
+[IS Machi] "Tell him already. He's not going to wait forever."
+"Photos? From one of my shows?"
 ```
 
 The extension's formatter hook rewrites the marker line **before markdown** to the same shape the old card prompt
 tried to make the model type:
 
 ```html
-<span style="color:#d66bff"><i><b>Inner Machi:</b> "Fuck, he's got the photos. Just admit it already."</i></span>
+<span style="color:#d66bff"><i><b>Inner Machi:</b> "Tell him already. He's not going to wait forever."</i></span>
 ```
 
 - The label is editable (`Inner {name}` by default); the redundant `Inner` prefix is stripped if the model writes
