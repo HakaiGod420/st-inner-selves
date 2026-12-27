@@ -33,6 +33,7 @@ import {
     parseWeaveState,
     stripCodeFence,
     weaveKeepsOriginal,
+    weavePreservesFormatting,
     buildRoomTranscript,
     clampRoomSettings,
     clampText,
@@ -308,8 +309,14 @@ function buildBeatHtml(rows, settings, charName) {
     const lines = rows.map(row => {
         const tone = beatTone(row.name, charName, settings);
         const label = String(settings.label || 'Inner {name}').replace(/\{name\}/g, row.name).replace(/\{char\}/g, row.name);
-        const text = escapeHtml(row.text).replace(/\n/g, '<br>');
-        return `<div class="note-is-beat-line" style="margin:2px 0;"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${text}</i></span></div>`;
+        const escaped = escapeHtml(row.text);
+        const formatted = escaped
+            .split(/(["“][^"”\n]{1,600}["”])/g)
+            .map(segment => (/^["“]/.test(segment)
+                ? `<span class="note-is-beat-say" style="color:var(--SmartThemeQuoteColor, #ffcf7a);font-style:normal;">${segment}</span>`
+                : `<i style="color:${tone}">${segment.replace(/\n/g, '<br>')}</i>`))
+            .join('');
+        return `<div class="note-is-beat-line" style="margin:2px 0;"><span style="color:${tone}"><b>${escapeHtml(label)}:</b></span> ${formatted}</div>`;
     }).join('');
     return `<div class="note-is-beat" style="margin:10px 0;padding:9px 12px 9px 14px;border-radius:12px;border:1px solid ${border};border-left:3px solid ${accent};background:linear-gradient(135deg, ${tint}, rgba(0,0,0,0.14));"><div class="note-is-beat-head" style="font-size:0.68em;letter-spacing:0.14em;text-transform:uppercase;opacity:0.62;margin-bottom:3px;">✦ ${escapeHtml(headerName)}</div>${lines}</div>`;
 }
@@ -672,7 +679,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
             const raw = await callTextModel({ settings, messages: request.messages, system, prompt: transcript, maxTokens });
             const parsed = parseWeaveState(stripCodeFence(raw).trim());
             const candidate = parsed.text;
-            if (candidate && weaveKeepsOriginal(candidate, original) && hasInnerBeat(candidate)) {
+            if (candidate && weavePreservesFormatting(candidate, original) && hasInnerBeat(candidate)) {
                 merged = innerName ? normalizeInnerMarkers(candidate, innerName) : candidate;
                 nextCard = parsed.state;
                 break;

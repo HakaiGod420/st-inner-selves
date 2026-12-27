@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-5.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-5.2.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
@@ -43,8 +43,11 @@ character card.
   reply ends with a hidden `[IS-STATE]` line that updates mood/outfit/stats; the card shown in the editor reflects it.
 - **Mind-only voice.** The inner self only speaks, and only inside the character's head — the character hears it, the
   user never does. It does not touch or move anything in the real world; only a takeover gives it physical influence.
-  It can speak several times in one reply (1–4 separate beats, each in its own bubble); beats are plain inner
-  thought/speech with no dialogue styling, and the character answers in thoughts, a mutter or a look. Every woven
+  It can speak several times in one reply (1–4 separate beats, each in its own bubble, all inside the same message);
+  words it actually says (in double quotes) are drawn in the theme's spoken-dialogue colour, while its thoughts and
+  actions stay grey italic — and the character answers in thoughts, a mutter or a look. The original reply's own
+  formatting is never touched: a weave is accepted only if every original line is copied exactly, otherwise the
+  model's beats are spliced into the untouched original. Every woven
   reply must include at least one beat; it does not go silent while it has something to say. Markers wrapped across
   lines or decorated with markdown are still parsed, and stray/truncated markers never show as raw text.
 - **No small token cap for inner calls.** Room cap `0` = none: inner calls ask for 4096 tokens and retry at 8192 when the
@@ -181,7 +184,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, weave, beat HTML renderer, memory, forge, editor
 settings.html / modal.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (125)  memory.test.mjs (39)  forge.test.mjs (25)
+test/inner.test.mjs (53)  room.test.mjs (128)  memory.test.mjs (39)  forge.test.mjs (25)
 ```
 
 ```bash

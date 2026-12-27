@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, normalizeInnerMarkers, tidyMarkers, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, weavePreservesFormatting, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, normalizeInnerMarkers, tidyMarkers, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -311,6 +311,16 @@ console.log('\ntidyMarkers');
     check('collapses a marker split across lines', tidyMarkers(wrapped).includes('[IS Daisy Mayer]'));
     check('normalizeInnerMarkers handles multi-line markers', normalizeInnerMarkers(wrapped, 'Daisy Mayer').includes('[IS Daisy Mayer]'));
     check('plain text untouched', tidyMarkers('no markers [here]') === 'no markers [here]');
+}
+
+
+console.log('\nweavePreservesFormatting');
+
+{
+    const original = 'Line one.\nLine two "spoken."';
+    check('exact lines + inserted beats preserves formatting', weavePreservesFormatting('Line one.\n[IS Machi] thought\nLine two "spoken."', original) === true);
+    check('reflowed text does not', weavePreservesFormatting('Line one. Line two "spoken."\n[IS Machi] thought', original) === false);
+    check('emphasized text does not', weavePreservesFormatting('*Line one.*\nLine two "spoken."', original) === false);
 }
 
 if (failures) {

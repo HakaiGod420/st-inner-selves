@@ -428,7 +428,7 @@ export function buildWeaveSystem({ charName = 'the character', userName = 'you',
         '- Put nothing before the first original line and add nothing after the last one. Leave a blank line around each inserted beat.',
         `- The inner self only speaks, and only inside ${char}'s mind. ${char} hears it; ${user} never hears or notices it. It does not touch, move or affect anything in the real world — no physical actions, no phantom touches — unless it is taking over.`,
         `- ${char} reacts to the inner voice in thoughts, a muttered word, or a look — never as if ${user} could hear it. The two of them talk silently in ${char}'s head.`,
-        `- Every inner-self line goes on its own line and starts with the marker [IS ${char}] followed by what the inner self says or thinks. Write it as plain inner speech/thought — no special dialogue styling, no quotes around the whole line. That marker is the only place inner-self text may appear.`,
+        `- Every inner-self line goes on its own line and starts with the marker [IS ${char}] followed by what the inner self thinks or says: thoughts and actions as plain prose, words the inner self actually speaks inside double quotes ("..."). The marker is the only place inner-self text may appear.`,
         `- ${char}'s own reactions and additions are plain prose or quoted dialogue on their own lines, without a marker.`,
         `- Communication must happen: every woven reply includes at least one inner-self beat. The inner self is never silent when it can speak.`,
         `- At the very end of your output, on its own line, add the hidden state line exactly like: [IS-STATE] {"mood":"...","look":"...","outfit":"...","desire":62,"restraint":40,"takeover":0} — update the numbers and clothes to match how the inner self feels after this beat. The reader never sees this line.`,
@@ -467,6 +467,29 @@ export function stripCodeFence(text) {
     return match ? match[1].trim() : raw;
 }
 
+/**
+ * True when the original reply's content is still there, in order, inside the
+ * merged text. Accepts the model's emphasis/line-break/formatting changes:
+ * first a strict line-in-order check, then a word-level subsequence check.
+ */
+export function weaveKeepsOriginal(merged, original) {
+    if (weavePreservesFormatting(merged, original)) {
+        return true;
+    }
+    const wantWords = weaveWords(original);
+    const gotWords = weaveWords(merged);
+    if (!wantWords.length) {
+        return false;
+    }
+    let at = 0;
+    for (const word of gotWords) {
+        if (at < wantWords.length && word === wantWords[at]) {
+            at += 1;
+        }
+    }
+    return at === wantWords.length;
+}
+
 const WEAVE_NOISE = /[*_~`>#]+/g;
 
 function weaveWords(text) {
@@ -483,11 +506,11 @@ function weaveWords(text) {
  * merged text. Accepts the model's emphasis/line-break/formatting changes:
  * first a strict line-in-order check, then a word-level subsequence check.
  */
-export function weaveKeepsOriginal(merged, original) {
+export function weavePreservesFormatting(merged, original) {
     const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
     const wanted = String(original ?? '').split('\n').map(norm).filter(Boolean);
     const got = String(merged ?? '').split('\n').map(norm).filter(Boolean);
-    if (!wanted.length || !got.length) {
+    if (!wanted.length) {
         return false;
     }
     let cursor = 0;
@@ -496,55 +519,18 @@ export function weaveKeepsOriginal(merged, original) {
             cursor += 1;
         }
     }
-    if (cursor === wanted.length) {
-        return true;
-    }
-
-    const wantWords = weaveWords(original);
-    const gotWords = weaveWords(merged);
-    if (!wantWords.length) {
-        return false;
-    }
-    let at = 0;
-    for (const word of gotWords) {
-        if (at < wantWords.length && word === wantWords[at]) {
-            at += 1;
-        }
-    }
-    return at === wantWords.length;
+    return cursor === wanted.length;
 }
 
-/**
- * Salvage: inserts the model's inner-self beats between the original lines
- * (at a paragraph-ish boundary near the middle) so the original stays exact.
- */
-export function spliceBeats(original, beats) {
-    const sources = String(original ?? '').replace(/\r/g, '').split('\n').filter(line => line.trim());
-    const beatLines = String(beats ?? '').replace(/\r/g, '').split('\n').map(line => line.trim()).filter(Boolean);
-    if (!sources.length || !beatLines.length) {
-        return String(original ?? '');
-    }
-    let at = Math.max(1, Math.ceil(sources.length / 2));
-    // Prefer a natural boundary: right after a line that ends a paragraph and before a line that starts dialogue/paragraph.
-    if (sources.length >= 2) {
-        for (let index = 1; index < sources.length; index += 1) {
-            if (index >= Math.floor(sources.length / 2) && /["“”]$/.test(sources[index - 1])) {
-                at = index;
-                break;
-            }
-        }
-    }
-    return [...sources.slice(0, at), ...beatLines, ...sources.slice(at)].join('\n');
-}
 
-/** Inner-self lines (with markers) of a woven reply — used by the optional floating window. */
+
+/** Inner-self lines (with markers) of a woven reply. */
 export function extractInnerBeats(merged) {
     return String(merged ?? '')
         .split('\n')
         .filter(line => /^\s*\*{0,2}\[IS[:\s]+/i.test(line))
         .join('\n');
 }
-
 
 /** True when the text contains at least one [IS Name] inner-self line. */
 export function hasInnerBeat(text) {
@@ -592,19 +578,34 @@ export function parseWeaveState(raw) {
     return { text: cleaned.join('\n').trim(), state };
 }
 
-
-
-
+/**
+ * Salvage: inserts the model's inner-self beats between the original lines
+ * (at a paragraph-ish boundary near the middle) so the original stays exact.
+ */
+export function spliceBeats(original, beats) {
+    const sources = String(original ?? '').replace(/\r/g, '').split('\n').filter(line => line.trim());
+    const beatLines = String(beats ?? '').replace(/\r/g, '').split('\n').map(line => line.trim()).filter(Boolean);
+    if (!sources.length || !beatLines.length) {
+        return String(original ?? '');
+    }
+    let at = Math.max(1, Math.ceil(sources.length / 2));
+    if (sources.length >= 2) {
+        for (let index = 1; index < sources.length; index += 1) {
+            if (index >= Math.floor(sources.length / 2) && /["“”]$/.test(sources[index - 1])) {
+                at = index;
+                break;
+            }
+        }
+    }
+    return [...sources.slice(0, at), ...beatLines, ...sources.slice(at)].join('\n');
+}
 
 /** Collapses line breaks / extra spaces inside [IS ...] markers so wrapped markers still parse. */
 export function tidyMarkers(text) {
     return String(text ?? '').replace(/\[\s*IS[\s\S]{0,120}?\]/gi, match => match.replace(/\s+/g, ' '));
 }
 
-/**
- * Rewrites every inner-self marker in the text to the character's own card name:
- * [IS Daisy] / [IS: Daisy] / multi-line markers → [IS <charName>].
- */
+/** Rewrites every inner-self marker in the text to the character's own card name. */
 export function normalizeInnerMarkers(text, innerName) {
     const name = String(innerName ?? '').replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!name) {
