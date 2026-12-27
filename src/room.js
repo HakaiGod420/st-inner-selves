@@ -1,26 +1,31 @@
 /**
- * Pure logic for the Inner Room: the compact system prompt, the token-budgeted
- * request builder and the reply parser. No SillyTavern imports, so this file
- * runs under plain Node in tests (see test/room.test.mjs).
+ * Pure logic for the Inner Room: the compact scene prompt, the token-budgeted
+ * request builder and the scene parser. The room runs by itself after each
+ * main-chat reply — there is no user input in it.
+ * No SillyTavern imports, so this file runs under plain Node in tests.
  */
 
 export const ROOM_DEFAULTS = Object.freeze({
     /** Connection Manager profile id; '' means the main chat connection. */
     roomProfile: '',
     /** How many main-chat messages ride along for continuity (0-8). */
-    roomTail: 2,
-    /** How many previous room turns are sent back to the model (0-24). */
-    roomHistory: 8,
+    roomTail: 4,
+    /** How many previous room scenes are sent back to the model (0-6). */
+    roomHistory: 2,
     /** Reply cap in tokens. */
     roomMaxTokens: 220,
     /** Whole-prompt budget in tokens (estimate, 4 chars per token). */
     roomBudget: 1400,
+    /** Run the room by itself after every character reply. */
+    roomAuto: true,
+    /** Show the floating room window when a scene arrives. */
+    roomShow: true,
 });
 
-export const ROOM_HISTORY_CAP = 40;
+export const ROOM_SCENE_CAP = 30;
 export const ROOM_MAX_TAIL_CHARS = 320;
 
-/** Rough token estimate (4 chars per token) — same as the editor preview. */
+/** Rough token estimate (4 chars per token). */
 export function estimateTokens(text) {
     return Math.ceil(String(text ?? '').length / 4);
 }
@@ -33,71 +38,27 @@ function clampNumber(value, min, max, fallback) {
     return Math.min(max, Math.max(min, Math.round(number)));
 }
 
+function boolOr(value, fallback) {
+    return value === undefined ? fallback : Boolean(value);
+}
+
 export function clampRoomSettings(source = {}) {
     return {
         roomProfile: typeof source.roomProfile === 'string' ? source.roomProfile : ROOM_DEFAULTS.roomProfile,
         roomTail: clampNumber(source.roomTail, 0, 8, ROOM_DEFAULTS.roomTail),
-        roomHistory: clampNumber(source.roomHistory, 0, 24, ROOM_DEFAULTS.roomHistory),
+        roomHistory: clampNumber(source.roomHistory, 0, 6, ROOM_DEFAULTS.roomHistory),
         roomMaxTokens: clampNumber(source.roomMaxTokens, 40, 1000, ROOM_DEFAULTS.roomMaxTokens),
         roomBudget: clampNumber(source.roomBudget, 300, 6000, ROOM_DEFAULTS.roomBudget),
+        roomAuto: boolOr(source.roomAuto, ROOM_DEFAULTS.roomAuto),
+        roomShow: boolOr(source.roomShow, ROOM_DEFAULTS.roomShow),
     };
 }
 
-/** Replaces {{char}} / {{user}} in prompt text ourselves — room calls do not go through SillyTavern's macro pass. */
+/** Replaces {{char}} / {{user}} in prompt text — room calls skip SillyTavern's macro pass. */
 export function fillMacros(text, { charName = 'the character', userName = 'you' } = {}) {
     return String(text ?? '')
         .replace(/\{\{\s*char\s*\}\}/gi, charName || 'the character')
         .replace(/\{\{\s*user\s*\}\}/gi, userName || 'you');
-}
-
-/**
- * Builds the room's system prompt. Short on purpose: the kind and goal blocks
- * carry the voice, the rest only teaches the room's rules and output shape.
- */
-export function buildRoomSystem({ charName = 'the character', userName = 'you', kind = '', goal = '' } = {}) {
-    const char = String(charName || 'the character').trim();
-    const user = String(userName || 'you').trim();
-    const kindText = fillMacros(String(kind ?? '').trim(), { charName: char, userName: user });
-    const goalText = fillMacros(String(goal ?? '').trim(), { charName: char, userName: user });
-
-    const lines = [
-        '[Inner Selves — Inner Room]',
-        `A quiet side scene inside ${char}'s head, separate from the main chat. The inner selves are present here as voices and presences, and can act directly on ${user} and ${char}.`,
-        '',
-        `Inner ${char} — ${kindText || 'the inner self of the character: same core personality, more uninhibited and blunt.'}`,
-        ...(goalText ? [`What the inner self wants: ${goalText}`] : []),
-        '',
-        'Room rules:',
-        `- Inner selves cannot move objects or change the physical world, but they can touch, tease and interact with ${user} directly in the room — their touch is a faint phantom sensation on the skin — and with ${char}.`,
-        `- ${char} is here too: ${char} hears the inner self in the room and can answer, argue, react, or stay silent.`,
-        `- ${user} can speak and act in the room as well.`,
-        `- Write each inner-self line on its own line, starting with: [IS ${char}] `,
-        `- Write ${char}'s own words and actions on their own line, starting with: [${char}] `,
-        '- Everything else is plain narration.',
-        '- Keep replies short — a few lines or paragraphs. Stay in character and keep the inner self active.',
-    ];
-
-    return lines.join('\n');
-}
-
-/**
- * Turns the main chat tail messages into compact {name, text} pairs.
- * @param {Array<{name?:string, is_user?:boolean, is_system?:boolean, mes?:string}>} chat
- * @param {{charName?:string, userName?:string}} names
- * @param {number} count
- */
-export function tailFromChat(chat, { charName = '', userName = '' } = {}, count = 2) {
-    const limit = clampNumber(count, 0, 8, 2);
-    if (!limit || !Array.isArray(chat)) {
-        return [];
-    }
-    return chat
-        .filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim())
-        .slice(-limit)
-        .map(message => ({
-            name: String(message.name || (message.is_user ? userName : charName) || '').trim() || (message.is_user ? 'User' : 'Character'),
-            text: clampText(message.mes, ROOM_MAX_TAIL_CHARS),
-        }));
 }
 
 /** Collapses whitespace and cuts to a character limit with an ellipsis. */
@@ -110,16 +71,86 @@ export function clampText(value, maxChars) {
 }
 
 /**
+ * Builds the room's system prompt.
+ *
+ * The physical character only speaks here; the inner self acts around the
+ * scene and talks. {{user}} never speaks — the scene is shown through the
+ * inner self's and the character's reactions. Summary + facts (rolling chat
+ * memory) and the takeover-pressure line ride along when present.
+ */
+export function buildRoomSystem({ charName = 'the character', userName = 'you', kind = '', goal = '', pressureLine = '', summary = '', facts = [], characterNotes = '' } = {}) {
+    const char = String(charName || 'the character').trim();
+    const user = String(userName || 'you').trim();
+    const kindText = fillMacros(String(kind ?? '').trim(), { charName: char, userName: user });
+    const goalText = fillMacros(String(goal ?? '').trim(), { charName: char, userName: user });
+    const notesText = fillMacros(Array.isArray(characterNotes) ? characterNotes.join('; ') : String(characterNotes ?? ''), { charName: char, userName: user }).trim();
+
+    const lines = [
+        '[Inner Selves — Inner Room]',
+        `A side scene running alongside the main chat. The inner selves are visible and audible only to ${char} and to each other; ${user} cannot see or hear them — until they touch ${user}, which lands as a faint phantom pressure on the skin.`,
+        '',
+        `Inner ${char} — ${kindText || 'the inner self of the character: same core personality, more uninhibited and blunt.'}`,
+        ...(goalText ? [`What the inner self wants: ${goalText}`] : []),
+        ...(notesText ? [`Character notes: ${notesText.slice(0, 900)}`] : []),
+        '',
+        'Scene rules:',
+        `- ${char} is the physical character. In this room ${char} only speaks: plain dialogue in quotes, never actions of their own.`,
+        `- Inner ${char} acts. They move around the scene, touch and tease ${user} directly (a hand on the cheek, a pinch, leaning close), gesture, and speak. Inner selves cannot move objects.`,
+        `- ${user} never speaks in this room. Show what ${user} is doing only through ${char}'s and the inner self's reactions.`,
+        '- Keep the scene short and alive: something happens every time — no recaps of the main chat, no summaries.',
+        `- Write each inner-self line on its own line: [IS ${char}] actions and speech`,
+        `- Write each line ${char} speaks on its own line: [${char}] "spoken words only"`,
+        '- Everything else is short plain scene narration.',
+    ];
+    if (String(pressureLine ?? '').trim()) {
+        lines.push(String(pressureLine).trim());
+    }
+    if (String(summary ?? '').trim() || (Array.isArray(facts) && facts.length)) {
+        lines.push('', 'Story so far (summary of earlier chat):');
+        if (String(summary ?? '').trim()) {
+            lines.push(String(summary).trim().slice(0, 1200));
+        }
+        if (Array.isArray(facts) && facts.length) {
+            lines.push(`Remember: ${facts.filter(Boolean).slice(0, 10).join('; ')}.`);
+        }
+    }
+
+    return lines.join('\n');
+}
+
+/** The final instruction that tells the model to write the scene. */
+export function roomTask({ charName = 'the character', userName = 'you' } = {}) {
+    return `Write the Inner Room scene for the latest main-chat reply: Inner ${charName} acts around ${userName} and the scene, and ${charName} speaks.`;
+}
+
+/**
+ * Turns main-chat messages into compact {name, text} pairs.
+ */
+export function tailFromChat(chat, { charName = '', userName = '' } = {}, count = 4) {
+    const limit = clampNumber(count, 0, 8, 4);
+    if (!limit || !Array.isArray(chat)) {
+        return [];
+    }
+    return chat
+        .filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim())
+        .slice(-limit)
+        .map(message => ({
+            name: String(message.name || (message.is_user ? userName : charName) || '').trim() || (message.is_user ? 'User' : 'Character'),
+            text: clampText(message.mes, ROOM_MAX_TAIL_CHARS),
+        }));
+}
+
+/**
  * Assembles the messages sent to the model.
  *
- * Order: system (with the compact main-chat tail appended) → the last
- * `historyLimit` room turns → the new user line. Oldest history is dropped
- * first while the whole prompt is over `budgetTokens`.
+ * Order: system (with the main-chat tail appended) → previous scenes as one
+ * assistant message → the task line. Oldest scenes are dropped first while the
+ * prompt is over budget.
  *
  * @returns {{messages: {role:string, content:string}[], tokens: number}}
  */
-export function buildRoomMessages({ system, tail = [], turns = [], userText = '', historyLimit = 8, budgetTokens = 1400 } = {}) {
-    const limit = clampNumber(historyLimit, 0, 24, 8);
+export function buildRoomMessages({ system, tail = [], scenes = [], historyLimit = 2, budgetTokens = 1400, task = '' } = {}) {
+    const limit = clampNumber(historyLimit, 0, 6, 2);
     const budgetChars = clampNumber(budgetTokens, 300, 6000, 1400) * 4;
 
     const sections = [String(system ?? '').trim()];
@@ -127,48 +158,42 @@ export function buildRoomMessages({ system, tail = [], turns = [], userText = ''
         .filter(item => item && String(item.text ?? '').trim())
         .map(item => `${item.name}: ${clampText(item.text, ROOM_MAX_TAIL_CHARS)}`);
     if (tailLines.length) {
-        sections.push('', 'Recent main-chat context (for continuity only):', ...tailLines);
+        sections.push('', 'Recent main chat (for continuity only):', ...tailLines);
     }
     const systemContent = sections.join('\n').trim();
 
     const history = limit
-        ? turns
-            .slice(-limit)
-            .filter(turn => turn && (turn.role === 'user' || turn.role === 'assistant') && String(turn.text ?? '').trim())
-            .map(turn => ({ role: turn.role, content: String(turn.text) }))
+        ? scenes.map(scene => String(typeof scene === 'string' ? scene : scene?.text ?? '').trim()).filter(Boolean).slice(-limit)
         : [];
+    const tailTask = String(task ?? '').trim() || 'Write the next Inner Room scene.';
 
-    const input = String(userText ?? '').trim() || '(no message)';
-
-    const totalChars = () => systemContent.length + history.reduce((sum, item) => sum + item.content.length, 0) + input.length;
+    const totalChars = () => systemContent.length + history.join('\n\n').length + tailTask.length;
     while (history.length > 1 && totalChars() > budgetChars) {
         history.shift();
     }
 
-    const messages = [{ role: 'system', content: systemContent }, ...history, { role: 'user', content: input }];
+    const messages = [{ role: 'system', content: systemContent }];
+    if (history.length) {
+        messages.push({ role: 'assistant', content: history.join('\n\n') });
+    }
+    messages.push({ role: 'user', content: tailTask });
+
     const tokens = estimateTokens(messages.map(message => message.content).join('\n'));
     return { messages, tokens };
 }
 
-/**
- * Single-prompt fallback (main chat connection via generateRaw): flattens the
- * same material into one transcript the model can pick up from.
- */
-export function buildRoomTranscript({ tail = [], turns = [], userText = '', historyLimit = 8, budgetTokens = 1400, userName = 'you' } = {}) {
-    const limit = clampNumber(historyLimit, 0, 24, 8);
+/** Single-prompt fallback for the main chat connection (generateRaw). */
+export function buildRoomTranscript({ tail = [], scenes = [], historyLimit = 2, budgetTokens = 1400, task = '' } = {}) {
+    const limit = clampNumber(historyLimit, 0, 6, 2);
     const budgetChars = clampNumber(budgetTokens, 300, 6000, 1400) * 4;
-    const input = String(userText ?? '').trim() || '(no message)';
 
     const history = limit
-        ? turns
-            .slice(-limit)
-            .filter(turn => turn && (turn.role === 'user' || turn.role === 'assistant') && String(turn.text ?? '').trim())
-            .map(turn => (turn.role === 'user' ? `${userName}: ${turn.text}` : String(turn.text)))
+        ? scenes.map(scene => String(typeof scene === 'string' ? scene : scene?.text ?? '').trim()).filter(Boolean).slice(-limit)
         : [];
-
     const tailLines = tail
         .filter(item => item && String(item.text ?? '').trim())
         .map(item => `${item.name}: ${clampText(item.text, ROOM_MAX_TAIL_CHARS)}`);
+    const tailTask = String(task ?? '').trim() || 'Write the next Inner Room scene.';
 
     const build = () => {
         const blocks = [];
@@ -176,9 +201,9 @@ export function buildRoomTranscript({ tail = [], turns = [], userText = '', hist
             blocks.push(['[Recent main chat]', ...tailLines].join('\n'));
         }
         if (history.length) {
-            blocks.push(['[Inner Room so far]', ...history].join('\n'));
+            blocks.push(['[Inner Room — previous scenes]', history.join('\n\n---\n\n')].join('\n'));
         }
-        blocks.push(`${userName}: ${input}`);
+        blocks.push(tailTask);
         return blocks.join('\n\n');
     };
 
@@ -195,16 +220,16 @@ const INNER_LINE = /^\[IS[:\s]+([^\]\n]{1,48})\]\s*\*{0,2}\s*(.*)$/i;
 const BRACKET_LINE = /^\[([^\]\n]{1,48})\]\s*\*{0,2}\s*(.*)$/;
 
 /**
- * Parses a room reply into display entries.
+ * Parses a room scene into display entries.
  *   [IS Machi] text   → { kind: 'inner', name: 'Machi', text }
  *   [Machi] text      → { kind: 'char',  name: 'Machi', text }   (when Machi is a known character name)
  *   anything else     → { kind: 'narration', text }
+ * Lines inside an open quote are joined to the marker line that opened it.
  */
 export function parseRoomReply(raw, { charNames = [] } = {}) {
     const known = new Set(charNames.map(name => String(name ?? '').trim().toLowerCase()).filter(Boolean));
     const entries = [];
     let narration = [];
-    /** A marker line whose quote is still open keeps swallowing plain lines. */
     let openQuote = null;
 
     const oddQuotes = text => ((String(text).match(/"/g) || []).length % 2) === 1;

@@ -15,24 +15,37 @@ import {
     escapeHtml,
     estimateTokens,
     hasInnerMarker,
+    pressureLine,
     renderInnerMarkers,
     safeColor,
     tierFor,
 } from './src/inner.js';
 import {
     ROOM_DEFAULTS,
-    ROOM_HISTORY_CAP,
+    ROOM_SCENE_CAP,
     buildRoomMessages,
     buildRoomSystem,
     buildRoomTranscript,
     clampRoomSettings,
     parseRoomReply,
+    roomTask,
     tailFromChat,
 } from './src/room.js';
+import {
+    MEMORY_DEFAULTS,
+    buildMemoryInjection,
+    buildSummaryRequest,
+    clampMemorySettings,
+    needsSummary,
+    parseSummaryReply,
+    summaryLine,
+} from './src/memory.js';
+import { buildForgePrompt, parseForgeReply } from './src/forge.js';
 
 const EXTENSION_FOLDER = 'third-party/st-inner-selves';
 const MODULE = 'innerSelves';
 const PROMPT_KEY = 'st-inner-selves';
+const MEMORY_KEY = 'st-inner-selves-memory';
 const MENU_ICON = 'fa-brain';
 const MENU_LABEL = 'Inner Selves';
 
@@ -42,6 +55,7 @@ const ROLE_SYSTEM = 0;
 
 const DEFAULTS = Object.freeze({
     enabled: true,
+    injectMainChat: false,
     kind: DEFAULT_KIND,
     goal: DEFAULT_GOAL,
     rules: DEFAULT_RULES,
@@ -53,6 +67,8 @@ const DEFAULTS = Object.freeze({
     pressure: true,
     pressureStep: DEFAULT_PRESSURE_STEP,
     ...ROOM_DEFAULTS,
+    ...MEMORY_DEFAULTS,
+    characterOverrides: {},
 });
 
 /* ------------------------------------------------------------------ settings */
@@ -72,6 +88,7 @@ function getSettings() {
     }
 
     settings.enabled = Boolean(settings.enabled);
+    settings.injectMainChat = Boolean(settings.injectMainChat);
     settings.pressure = Boolean(settings.pressure);
     settings.autoColors = Boolean(settings.autoColors);
     settings.color = safeColor(settings.color, DEFAULT_COLOR);
@@ -79,7 +96,35 @@ function getSettings() {
     settings.depth = Math.min(20, Math.max(0, Math.round(Number(settings.depth) || 0)));
     settings.pressureStep = Math.min(10, Math.max(1, Math.round(Number(settings.pressureStep) || DEFAULT_PRESSURE_STEP)));
     Object.assign(settings, clampRoomSettings(settings));
+    Object.assign(settings, clampMemorySettings(settings));
+    if (!settings.characterOverrides || typeof settings.characterOverrides !== 'object' || Array.isArray(settings.characterOverrides)) {
+        settings.characterOverrides = {};
+    }
     return settings;
+}
+
+/* ---------------------------------------------------- per-character overrides */
+
+function activeAvatar() {
+    const context = getContext();
+    return context.characters?.[context.characterId]?.avatar || '';
+}
+
+function getOverride(settings, avatar = activeAvatar()) {
+    const override = avatar ? settings.characterOverrides?.[avatar] : null;
+    return override && typeof override === 'object' && override.enabled !== false ? override : null;
+}
+
+/**
+ * Kind / Goal / notes for the character in the open chat: the AI-built
+ * per-character override when one exists, otherwise the global fields.
+ */
+function effectivePrompt(settings) {
+    const override = getOverride(settings);
+    if (override && (override.kind || override.goal)) {
+        return { kind: override.kind || settings.kind, goal: override.goal || settings.goal, notes: override.notes || '' };
+    }
+    return { kind: settings.kind, goal: settings.goal, notes: '' };
 }
 
 function patchSettings(patch) {
@@ -135,20 +180,40 @@ function refreshInjection() {
     try {
         if (!settings.enabled) {
             context.setExtensionPrompt(PROMPT_KEY, '', IN_CHAT, 0, false);
+            context.setExtensionPrompt(MEMORY_KEY, '', IN_CHAT, 0, false);
             return;
         }
 
-        const state = getChatState(false);
-        const text = buildInjection({
-            kind: settings.kind,
-            goal: settings.goal,
-            rules: settings.rules,
-            format: settings.format,
-            pressure: state ? state.pressure : 0,
-            pressureOn: settings.pressure,
-        });
+        // Classic mode: inner-self rules in the main prompt. Off by default — inner selves live in the Inner Room.
+        if (settings.injectMainChat) {
+            const state = getChatState(false);
+            const prompt = effectivePrompt(settings);
+            const text = buildInjection({
+                kind: prompt.kind,
+                goal: prompt.goal,
+                rules: settings.rules,
+                format: settings.format,
+                pressure: state ? state.pressure : 0,
+                pressureOn: settings.pressure,
+            });
+            context.setExtensionPrompt(PROMPT_KEY, text, IN_CHAT, settings.depth, false, ROLE_SYSTEM);
+        } else {
+            context.setExtensionPrompt(PROMPT_KEY, '', IN_CHAT, 0, false);
+        }
 
-        context.setExtensionPrompt(PROMPT_KEY, text, IN_CHAT, settings.depth, false, ROLE_SYSTEM);
+        // Rolling memory block: summarized older chat + facts for the main prompt.
+        const state = getChatState(false);
+        const memory = state && state.memory && typeof state.memory === 'object' ? state.memory : null;
+        if (settings.memoryInject && memory) {
+            const block = buildMemoryInjection({
+                summary: memory.text || '',
+                facts: memory.facts || [],
+                maxChars: Math.max(500, settings.memoryMaxTokens * 5),
+            });
+            context.setExtensionPrompt(MEMORY_KEY, block, IN_CHAT, 2, false, ROLE_SYSTEM);
+        } else {
+            context.setExtensionPrompt(MEMORY_KEY, '', IN_CHAT, 0, false);
+        }
     } catch (error) {
         console.error('[Inner Selves] Could not update the prompt injection', error);
     }
@@ -170,7 +235,7 @@ function installFormatterHook() {
             return mes;
         }
         const settings = getSettings();
-        if (!settings.enabled) {
+        if (!settings.enabled || !settings.injectMainChat) {
             return mes;
         }
         return renderInnerMarkers(mes, {
@@ -184,40 +249,50 @@ function installFormatterHook() {
     return true;
 }
 
-function onMessageReceived(messageId) {
+function onMessageReceived(messageId, type = 'normal') {
     const context = getContext();
     const settings = getSettings();
-    if (!settings.enabled || !settings.pressure) {
+    if (!settings.enabled) {
         return;
     }
 
-    const message = context.chat?.[messageId];
+    const chat = context.chat || [];
+    const message = chat[messageId];
     if (!message || message.is_user || message.is_system || typeof message.mes !== 'string') {
         return;
     }
-    if (!hasInnerMarker(message.mes)) {
-        return;
+
+    // Classic mode counts inner-self markers in the main reply; otherwise the room drives pressure.
+    if (settings.injectMainChat && settings.pressure && hasInnerMarker(message.mes)) {
+        const state = getChatState(true);
+        if (state) {
+            const next = clampPressure(state.pressure + settings.pressureStep);
+            if (next !== state.pressure) {
+                state.pressure = next;
+                context.saveMetadataDebounced();
+                refreshInjection();
+                renderReadout();
+            }
+        }
     }
 
-    const state = getChatState(true);
-    if (!state) {
-        return;
+    // Automatic Inner Room scene only for a fresh character reply that answers the user
+    // (not for greetings on chat load, and not for swipes — those are handled separately).
+    const isFreshReply = messageId === chat.length - 1
+        && messageId > 0
+        && Boolean(chat[messageId - 1]?.is_user)
+        && type !== 'first_message'
+        && type !== 'swipe';
+    if (settings.roomAuto && isFreshReply) {
+        scheduleRoomScene(messageId, false);
     }
-    const next = clampPressure(state.pressure + settings.pressureStep);
-    if (next === state.pressure) {
-        return;
-    }
-
-    state.pressure = next;
-    context.saveMetadataDebounced();
-    refreshInjection();
-    renderReadout();
 }
 
 /* ---------------------------------------------------------------- inner room */
 
-let roomPopup = null;
 let roomBusy = false;
+let roomQueue = Promise.resolve();
+let roomDock = null;
 
 function roomNames() {
     const context = getContext();
@@ -227,7 +302,18 @@ function roomNames() {
     return { context, charName, userName };
 }
 
-function getRoomTurns(create = false) {
+function latestAssistantIndex() {
+    const chat = getContext().chat || [];
+    for (let index = chat.length - 1; index >= 0; index -= 1) {
+        const message = chat[index];
+        if (message && !message.is_user && !message.is_system && typeof message.mes === 'string' && message.mes.trim()) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+function getRoomScenes(create = false) {
     const state = getChatState(create);
     if (!state) {
         return [];
@@ -238,87 +324,14 @@ function getRoomTurns(create = false) {
         }
         state.room = [];
     }
-    return state.room;
-}
-
-function pushRoomTurn(role, text) {
-    const state = getChatState(true);
-    if (!state) {
-        return null;
-    }
-    if (!Array.isArray(state.room)) {
+    // 1.1 stored free-form chat turns ({role,text}); scenes are {after,text,at}. Drop the old shape.
+    if (state.room.some(item => item && typeof item === 'object' && 'role' in item)) {
+        if (!create) {
+            return [];
+        }
         state.room = [];
     }
-    const turn = { role, text: String(text ?? ''), at: Date.now() };
-    state.room.push(turn);
-    while (state.room.length > ROOM_HISTORY_CAP * 2) {
-        state.room.shift();
-    }
-    getContext().saveMetadataDebounced();
-    return turn;
-}
-
-function popRoomTurn() {
-    const turns = getRoomTurns(false);
-    if (turns.length && turns[turns.length - 1].role === 'user') {
-        turns.pop();
-        getContext().saveMetadataDebounced();
-    }
-}
-
-function roomTurnHtml(turn, settings, charName, userName) {
-    if (turn.role === 'user') {
-        return `<div class="is-room-turn is-user"><div class="is-room-who">${escapeHtml(userName)}</div><div class="is-room-text">${escapeHtml(turn.text)}</div></div>`;
-    }
-
-    return parseRoomReply(turn.text, { charNames: [charName] }).map(entry => {
-        if (entry.kind === 'inner') {
-            const label = settings.label.replace(/\{name\}/g, entry.name).replace(/\{char\}/g, entry.name);
-            const tone = colorFor(entry.name, charName, settings.color, settings.autoColors);
-            return `<div class="is-room-turn is-inner"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${escapeHtml(entry.text)}</i></span></div>`;
-        }
-        if (entry.kind === 'char') {
-            return `<div class="is-room-turn is-char"><b>${escapeHtml(entry.name)}:</b> ${escapeHtml(entry.text)}</div>`;
-        }
-        return `<div class="is-room-turn is-narr"><i>${escapeHtml(entry.text).replace(/\n/g, '<br>')}</i></div>`;
-    }).join('');
-}
-
-function renderRoomLog() {
-    const log = document.querySelector('#is-room-log');
-    if (!log) {
-        return;
-    }
-    const settings = getSettings();
-    const { charName, userName } = roomNames();
-    const turns = getRoomTurns(false);
-
-    if (!turns.length) {
-        log.innerHTML = '<div class="is-room-empty">The room is quiet.<br><span>Say something, or let them act.</span></div>';
-        return;
-    }
-
-    log.innerHTML = turns.slice(-40).map(turn => roomTurnHtml(turn, settings, charName, userName)).join('');
-    log.scrollTop = log.scrollHeight;
-}
-
-function setRoomStatus(text) {
-    const status = document.querySelector('#is-room-status');
-    if (status) {
-        status.textContent = text || '';
-    }
-}
-
-function setRoomBusy(busy) {
-    roomBusy = busy;
-    const send = document.querySelector('#is-room-send');
-    const label = document.querySelector('#is-room-send-label');
-    const input = document.querySelector('#is-room-input');
-    const nudge = document.querySelector('#is-room-nudge');
-    if (send) send.disabled = busy;
-    if (nudge) nudge.disabled = busy;
-    if (input) input.disabled = busy;
-    if (label) label.textContent = busy ? 'Sending…' : 'Send';
+    return state.room;
 }
 
 function roomConnectionLabel(settings) {
@@ -333,11 +346,140 @@ function roomConnectionLabel(settings) {
     return 'main connection';
 }
 
-/**
- * One room call. A chosen Connection Manager profile is used directly so a
- * cheaper model can carry the room; otherwise the main chat connection is used.
- */
-async function callRoomModel({ settings, request, system, tail, turns, userText, userName }) {
+function roomEntriesHtml(scene, settings, charName) {
+    const entries = parseRoomReply(scene.text, { charNames: [charName] });
+    const body = entries.length ? entries : [{ kind: 'narration', text: String(scene.text || '') }];
+
+    return body.map(entry => {
+        if (entry.kind === 'inner') {
+            const label = settings.label.replace(/\{name\}/g, entry.name).replace(/\{char\}/g, entry.name);
+            const tone = colorFor(entry.name, charName, settings.color, settings.autoColors);
+            const text = escapeHtml(entry.text).replace(/\n/g, '<br>');
+            return `<div class="is-room-turn is-inner"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${text}</i></span></div>`;
+        }
+        if (entry.kind === 'char') {
+            return `<div class="is-room-turn is-char"><b>${escapeHtml(entry.name)}:</b> ${escapeHtml(entry.text)}</div>`;
+        }
+        return `<div class="is-room-turn is-narr"><i>${escapeHtml(entry.text).replace(/\n/g, '<br>')}</i></div>`;
+    }).join('');
+}
+
+function renderRoomLog() {
+    if (!roomDock) {
+        return;
+    }
+    const log = roomDock.querySelector('#is-room-log');
+    if (!log) {
+        return;
+    }
+    const settings = getSettings();
+    const { charName } = roomNames();
+    const scenes = getRoomScenes(false);
+
+    if (!scenes.length) {
+        log.innerHTML = '<div class="is-room-empty">The room is quiet.<br><span>Inner selves show up here after the next reply.</span></div>';
+        return;
+    }
+
+    log.innerHTML = scenes.slice(-8).map(scene => `<div class="is-room-scene" data-after="${Number(scene.after) || 0}">${roomEntriesHtml(scene, settings, charName)}</div>`).join('');
+    log.scrollTop = log.scrollHeight;
+}
+
+function setRoomStatus(text) {
+    if (!roomDock) {
+        return;
+    }
+    const status = roomDock.querySelector('#is-room-status');
+    if (status) {
+        status.textContent = text || '';
+    }
+}
+
+function refreshRoomHeader() {
+    if (!roomDock) {
+        return;
+    }
+    const settings = getSettings();
+    const { charName, userName } = roomNames();
+    const sub = roomDock.querySelector('#is-room-sub');
+    if (sub) {
+        sub.textContent = `A quiet space inside ${charName}'s head. Inner ${charName} acts while ${charName} speaks — running by itself after each reply.`;
+    }
+    const cast = roomDock.querySelector('#is-room-cast');
+    if (cast) {
+        cast.innerHTML = [
+            `<span class="is-room-chip"><i class="is-room-dot" style="background:${safeColor(settings.color, DEFAULT_COLOR)}"></i>Inner ${escapeHtml(charName)}</span>`,
+            `<span class="is-room-chip">${escapeHtml(charName)}</span>`,
+            `<span class="is-room-chip is-room-chip-user">${escapeHtml(userName)}</span>`,
+        ].join('');
+    }
+}
+
+function closeRoom() {
+    if (!roomDock) {
+        return;
+    }
+    roomDock.classList.remove('is-open');
+    roomDock.hidden = true;
+}
+
+async function ensureRoomDock() {
+    if (roomDock && roomDock.isConnected) {
+        return roomDock;
+    }
+    const html = await renderExtensionTemplateAsync(EXTENSION_FOLDER, 'room');
+    const host = document.createElement('div');
+    host.innerHTML = html.trim();
+    roomDock = host.firstElementChild;
+    roomDock.hidden = true;
+    document.body.append(roomDock);
+
+    roomDock.querySelector('#is-room-close')?.addEventListener('click', () => closeRoom());
+    roomDock.querySelector('#is-room-clear')?.addEventListener('click', () => {
+        const state = getChatState(true);
+        if (state) {
+            state.room = [];
+            getContext().saveMetadataDebounced();
+        }
+        renderRoomLog();
+        setRoomStatus('Cleared. New scenes appear after the next reply.');
+    });
+    roomDock.querySelector('#is-room-refresh')?.addEventListener('click', () => {
+        if (roomBusy) {
+            return;
+        }
+        scheduleRoomScene(null, true);
+    });
+    roomDock.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            closeRoom();
+        }
+    });
+
+    refreshRoomHeader();
+    renderRoomLog();
+    return roomDock;
+}
+
+async function openRoom() {
+    const { charName } = roomNames();
+    if (!charName) {
+        toastr.warning('Open a character chat first.', 'Inner Selves');
+        return;
+    }
+    const settings = getSettings();
+    await ensureRoomDock();
+    roomDock.hidden = false;
+    roomDock.classList.add('is-open');
+    refreshRoomHeader();
+    renderRoomLog();
+    if (!roomDock.querySelector('#is-room-status')?.textContent) {
+        setRoomStatus(`Auto-run after each reply · cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
+    }
+}
+
+/** Generic text call: chosen Connection Manager profile first, main connection as fallback. */
+async function callTextModel({ settings, messages, system, prompt, maxTokens }) {
     const context = getContext();
     const profiles = context.extensionSettings?.connectionManager?.profiles ?? [];
     const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
@@ -345,7 +487,7 @@ async function callRoomModel({ settings, request, system, tail, turns, userText,
     if (profile) {
         try {
             const module = await import('../../shared.js');
-            const result = await module.ConnectionManagerRequestService.sendRequest(profile.id, request.messages, settings.roomMaxTokens, {
+            const result = await module.ConnectionManagerRequestService.sendRequest(profile.id, messages, maxTokens, {
                 stream: false,
                 extractData: true,
                 includePreset: false,
@@ -356,159 +498,214 @@ async function callRoomModel({ settings, request, system, tail, turns, userText,
             }
             return String(result?.content ?? result?.text ?? '');
         } catch (error) {
-            console.error('[Inner Selves] Room profile call failed, falling back to the main connection', error);
-            toastr.warning('Room profile failed — using the main chat connection this time.', 'Inner Selves');
+            console.error('[Inner Selves] Connection profile call failed, falling back to the main connection', error);
+            toastr.warning('Connection profile failed — using the main chat connection this time.', 'Inner Selves');
         }
     }
 
-    const { transcript } = buildRoomTranscript({
-        tail,
-        turns,
-        userText,
-        historyLimit: settings.roomHistory,
-        budgetTokens: settings.roomBudget,
-        userName,
-    });
-    const raw = await context.generateRaw({ systemPrompt: system, prompt: transcript, responseLength: settings.roomMaxTokens });
+    const raw = await context.generateRaw({ systemPrompt: system, prompt, responseLength: maxTokens });
     return String(raw ?? '');
 }
 
-async function sendRoomMessage(rawText, { nudge = false } = {}) {
-    if (roomBusy) {
+async function generateRoomScene({ messageId = null, manual = false } = {}) {
+    const settings = getSettings();
+    if (!settings.enabled) {
         return;
     }
-    const settings = getSettings();
     const { context, charName, userName } = roomNames();
     if (!charName) {
-        toastr.warning('Open a character chat first.', 'Inner Selves');
+        return;
+    }
+    const chat = context.chat || [];
+    const target = Number.isInteger(messageId) && chat[messageId] && !chat[messageId].is_user && !chat[messageId].is_system
+        ? messageId
+        : latestAssistantIndex();
+    if (target < 0) {
+        return;
+    }
+    const state = getChatState(true);
+    if (!state) {
         return;
     }
 
-    const input = document.querySelector('#is-room-input');
-    const text = String(rawText ?? '').trim() || (nudge ? `(${userName} waits quietly, giving them room to act.)` : '');
+    const scenes = getRoomScenes(true);
+    const history = scenes
+        .filter(scene => Number(scene.after) < target)
+        .slice(-Math.max(0, settings.roomHistory))
+        .map(scene => scene.text);
+    const tail = tailFromChat(chat.slice(0, target + 1), { charName, userName }, settings.roomTail);
+    const memory = state.memory && typeof state.memory === 'object' ? state.memory : null;
+    const prompt = effectivePrompt(settings);
+    const system = buildRoomSystem({
+        charName,
+        userName,
+        kind: prompt.kind,
+        goal: prompt.goal,
+        characterNotes: prompt.notes,
+        pressureLine: settings.pressure ? pressureLine(state.pressure) : '',
+        summary: memory?.text || '',
+        facts: memory?.facts || [],
+    });
+    const task = roomTask({ charName, userName });
+    const request = buildRoomMessages({ system, tail, scenes: history, historyLimit: settings.roomHistory, budgetTokens: settings.roomBudget, task });
+    const { transcript } = buildRoomTranscript({ tail, scenes: history, historyLimit: settings.roomHistory, budgetTokens: settings.roomBudget, task });
+
+    if (roomDock) {
+        setRoomStatus('The room is moving…');
+    }
+
+    let raw = '';
+    try {
+        raw = await callTextModel({ settings, messages: request.messages, system, prompt: transcript, maxTokens: settings.roomMaxTokens });
+    } catch (error) {
+        console.error('[Inner Selves] Room scene failed', error);
+        if (manual) {
+            toastr.error(String(error?.message || error), 'Inner Selves');
+        }
+        if (roomDock) {
+            setRoomStatus('The room is quiet — the scene failed.');
+        }
+        return;
+    }
+
+    const text = String(raw ?? '').trim();
     if (!text) {
+        if (roomDock) {
+            setRoomStatus('The room gave no answer.');
+        }
         return;
     }
 
-    const history = getRoomTurns(false).slice();
-    pushRoomTurn('user', text);
-    renderRoomLog();
-    setRoomBusy(true);
-    setRoomStatus('They are listening…');
+    const existing = scenes.findIndex(scene => Number(scene.after) === target);
+    const scene = { after: target, text, at: Date.now() };
+    if (existing >= 0) {
+        scenes[existing] = scene;
+    } else {
+        scenes.push(scene);
+    }
+    scenes.sort((left, right) => Number(left.after) - Number(right.after));
+    while (scenes.length > ROOM_SCENE_CAP) {
+        scenes.shift();
+    }
 
-    const tail = tailFromChat(context.chat || [], { charName, userName }, settings.roomTail);
-    const system = buildRoomSystem({ charName, userName, kind: settings.kind, goal: settings.goal });
-    const request = buildRoomMessages({
-        system,
-        tail,
-        turns: history,
-        userText: text,
-        historyLimit: settings.roomHistory,
-        budgetTokens: settings.roomBudget,
+    if (settings.pressure && !settings.injectMainChat) {
+        state.pressure = clampPressure(state.pressure + settings.pressureStep);
+    }
+    context.saveMetadataDebounced();
+
+    if (settings.roomShow) {
+        await ensureRoomDock();
+        if (roomDock) {
+            roomDock.hidden = false;
+            roomDock.classList.add('is-open');
+        }
+    }
+    refreshRoomHeader();
+    renderRoomLog();
+    if (roomDock) {
+        setRoomStatus(`scene after message ${target + 1} · ~${request.tokens} tokens in · cap ${settings.roomMaxTokens} out · ${roomConnectionLabel(settings)}`);
+    }
+
+    await maybeSummarize({ manual: false });
+}
+
+/* ------------------------------------------------------------- chat memory */
+
+function updateMemoryReadout() {
+    const readout = document.querySelector('#is-memory-readout');
+    if (!readout) {
+        return;
+    }
+    const state = getChatState(false);
+    const memory = state && state.memory && typeof state.memory === 'object' ? state.memory : null;
+    const chat = (getContext().chat || []).filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim());
+    readout.textContent = memory && memory.upto
+        ? `${memory.upto}/${chat.length} msgs summarized`
+        : 'not summarized yet';
+}
+
+async function maybeSummarize({ manual = false } = {}) {
+    const settings = getSettings();
+    if (!settings.memoryEnabled && !manual) {
+        return;
+    }
+    const context = getContext();
+    const chat = (context.chat || []).filter(message => message && !message.is_system && typeof message.mes === 'string' && message.mes.trim());
+    const state = getChatState(true);
+    if (!state) {
+        return;
+    }
+    const memory = state.memory && typeof state.memory === 'object' ? state.memory : {};
+    const upto = Math.max(0, Math.round(Number(memory.upto) || 0));
+    let range = needsSummary({ total: chat.length, upto, keepRecent: settings.memoryKeepRecent, every: settings.memoryEvery });
+    if (!range && manual) {
+        const eligible = Math.max(0, chat.length - settings.memoryKeepRecent);
+        if (eligible - upto >= 2) {
+            range = { from: upto, to: eligible };
+        }
+    }
+    if (!range) {
+        if (manual) {
+            toastr.info('Nothing new to summarize yet.', 'Inner Selves');
+        }
+        return;
+    }
+
+    const { charName, userName } = roomNames();
+    const lines = chat.slice(range.from, range.to).map(message => summaryLine(message, { charName, userName, maxChars: 600 }));
+    const { system, prompt } = buildSummaryRequest({
+        prevSummary: memory.text || '',
+        prevFacts: memory.facts || [],
+        lines,
+        maxTokens: settings.memoryMaxTokens,
+        charName: charName || 'the character',
+        userName: userName || 'the user',
     });
 
     try {
-        const raw = await callRoomModel({ settings, request, system, tail, turns: history, userText: text, userName });
-        const cleaned = String(raw ?? '').trim();
-        if (!cleaned) {
-            throw new Error('The room got no answer.');
+        const raw = await callTextModel({
+            settings,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+            system,
+            prompt,
+            maxTokens: Math.max(220, settings.memoryMaxTokens + 100),
+        });
+        const parsed = parseSummaryReply(raw);
+        if (!parsed.summary && !parsed.facts.length) {
+            return;
         }
-        pushRoomTurn('assistant', cleaned);
-        setRoomStatus(`~${request.tokens} tokens in · cap ${settings.roomMaxTokens} out · ${roomConnectionLabel(settings)}`);
-        if (input && !nudge) {
-            input.value = '';
+        state.memory = {
+            text: parsed.summary,
+            facts: parsed.facts.slice(0, 12),
+            upto: range.to,
+            updatedAt: Date.now(),
+        };
+        context.saveMetadataDebounced();
+        refreshInjection();
+        updateMemoryReadout();
+        if (manual) {
+            toastr.success(`Memory updated — ${range.to - range.from} messages folded in.`, 'Inner Selves');
         }
     } catch (error) {
-        popRoomTurn();
-        if (input && !nudge) {
-            input.value = text;
+        console.error('[Inner Selves] Summary failed', error);
+        if (manual) {
+            toastr.error(String(error?.message || error), 'Inner Selves');
         }
-        toastr.error(String(error?.message || error), 'Inner Selves');
-        setRoomStatus('');
-    } finally {
-        setRoomBusy(false);
-        renderRoomLog();
     }
 }
 
-async function openRoom() {
-    if (roomPopup) {
-        return;
-    }
-    const { context, charName, userName } = roomNames();
-    if (!charName) {
-        toastr.warning('Open a character chat first.', 'Inner Selves');
-        return;
-    }
-    const settings = getSettings();
-    const html = await renderExtensionTemplateAsync(EXTENSION_FOLDER, 'room');
-    const popup = new Popup(html, POPUP_TYPE.TEXT, '', {
-        wide: true,
-        large: false,
-        allowVerticalScrolling: true,
-        okButton: false,
-        cancelButton: false,
-        animation: 'fast',
-    });
-
-    popup.dlg.classList.add('is-popup', 'is-room-popup');
-    popup.dlg.setAttribute('aria-label', 'Inner Room');
-    roomPopup = popup;
-    popup.dlg.addEventListener('close', () => {
-        if (roomPopup === popup) {
-            roomPopup = null;
-        }
-    });
-
-    const root = popup.content.querySelector('.is-room');
-    const input = root.querySelector('#is-room-input');
-    const close = () => {
-        if (roomPopup === popup) {
-            roomPopup = null;
-        }
-        popup.complete(POPUP_RESULT.CANCELLED);
-    };
-
-    root.querySelector('#is-room-close').addEventListener('click', close);
-    root.querySelector('#is-room-sub').textContent = `A quiet space inside ${charName}'s head. Inner ${charName} can act here — ${charName} can answer them, and so can you.`;
-    root.querySelector('#is-room-cast').innerHTML = [
-        `<span class="is-room-chip"><i class="is-room-dot" style="background:${safeColor(settings.color, DEFAULT_COLOR)}"></i>Inner ${escapeHtml(charName)}</span>`,
-        `<span class="is-room-chip">${escapeHtml(charName)}</span>`,
-        `<span class="is-room-chip">${escapeHtml(userName)}</span>`,
-    ].join('');
-
-    root.querySelector('#is-room-send').addEventListener('click', () => sendRoomMessage(input.value));
-    root.querySelector('#is-room-nudge').addEventListener('click', () => sendRoomMessage('', { nudge: true }));
-    root.querySelector('#is-room-clear').addEventListener('click', () => {
-        const state = getChatState(true);
-        if (state) {
-            state.room = [];
-            context.saveMetadataDebounced();
-        }
-        renderRoomLog();
-        setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
-    });
-    input.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            sendRoomMessage(input.value);
-        }
-    });
-    root.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
-            event.stopPropagation();
-            close();
-        }
-    });
-
-    renderRoomLog();
-    setRoomBusy(false);
-    setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
-    void popup.show();
-    // The dialog is not attached to the document until show() runs, so paint once it is.
-    renderRoomLog();
-    setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
-    window.setTimeout(() => input?.focus(), 150);
+function scheduleRoomScene(messageId = null, manual = false) {
+    roomQueue = roomQueue
+        .then(async () => {
+            roomBusy = true;
+            try {
+                await generateRoomScene({ messageId, manual });
+            } finally {
+                roomBusy = false;
+            }
+        })
+        .catch(error => console.error('[Inner Selves] Room queue error', error));
+    return roomQueue;
 }
 
 /* -------------------------------------------------------------- settings drawer */
@@ -543,12 +740,34 @@ function bindSettingsPanel() {
     document.querySelector('#is-edit')?.addEventListener('click', () => openEditor());
     document.querySelector('#is-open-room')?.addEventListener('click', () => openRoom());
 
+    const bindToggle = (selector, key) => {
+        const input = document.querySelector(selector);
+        if (!input) {
+            return;
+        }
+        input.checked = Boolean(settings[key]);
+        input.addEventListener('change', () => patchSettings({ [key]: input.checked }));
+    };
+    bindToggle('#is-inject-main', 'injectMainChat');
+    bindToggle('#is-room-auto', 'roomAuto');
+    bindToggle('#is-room-show', 'roomShow');
+    bindToggle('#is-memory-enabled', 'memoryEnabled');
+
+    document.querySelector('#is-summarize-now')?.addEventListener('click', () => {
+        if (roomBusy) {
+            toastr.info('The room is busy — try again in a moment.', 'Inner Selves');
+            return;
+        }
+        roomQueue = roomQueue.then(() => maybeSummarize({ manual: true })).catch(error => console.error('[Inner Selves] Summary error', error));
+    });
+
     document.querySelector('#is-reset-pressure')?.addEventListener('click', () => {
         setPressure(0);
         toastr.info('Inner-self pressure reset for this chat.', 'Inner Selves');
     });
 
     renderReadout();
+    updateMemoryReadout();
 }
 
 async function renderSettingsPanel() {
@@ -657,13 +876,36 @@ async function openEditor() {
         roomMax: root.querySelector('#is-field-room-max'),
         roomBudget: root.querySelector('#is-field-room-budget'),
         roomMeta: root.querySelector('#is-room-meta'),
+        memoryEvery: root.querySelector('#is-field-memory-every'),
+        memoryKeep: root.querySelector('#is-field-memory-keep'),
+        memoryTokens: root.querySelector('#is-field-memory-tokens'),
+        memoryInject: root.querySelector('#is-field-memory-inject'),
+        memoryMeta: root.querySelector('#is-memory-meta'),
+        charName: root.querySelector('#is-char-name'),
+        custom: root.querySelector('#is-char-custom'),
+        notes: root.querySelector('#is-field-notes'),
+        forge: root.querySelector('#is-forge-run'),
+        forgeLabel: root.querySelector('#is-forge-label'),
+        clearOverride: root.querySelector('#is-forge-clear'),
         close: root.querySelector('#is-close'),
         reset: root.querySelector('#is-reset'),
         save: root.querySelector('#is-save'),
     };
 
-    el.kind.value = settings.kind;
-    el.goal.value = settings.goal;
+    const avatar = activeAvatar();
+    const currentName = getContext().name2 || getContext().characters?.[getContext().characterId]?.name || 'this character';
+    const existingOverride = getOverride(settings);
+    const globalKind = settings.kind;
+    const globalGoal = settings.goal;
+
+    el.kind.value = existingOverride?.kind || globalKind;
+    el.goal.value = existingOverride?.goal || globalGoal;
+    el.notes.value = existingOverride?.notes || '';
+    if (el.charName) {
+        el.charName.textContent = String(currentName);
+    }
+    el.custom.checked = Boolean(existingOverride);
+    el.notes.disabled = !el.custom.checked;
     el.rules.value = settings.rules;
     el.format.value = settings.format;
     el.color.value = safeColor(settings.color, DEFAULT_COLOR);
@@ -690,6 +932,10 @@ async function openEditor() {
     el.roomHistory.value = String(settings.roomHistory);
     el.roomMax.value = String(settings.roomMaxTokens);
     el.roomBudget.value = String(settings.roomBudget);
+    el.memoryEvery.value = String(settings.memoryEvery);
+    el.memoryKeep.value = String(settings.memoryKeepRecent);
+    el.memoryTokens.value = String(settings.memoryMaxTokens);
+    el.memoryInject.checked = Boolean(settings.memoryInject);
 
     const updatePreview = () => {
         const state = getChatState(false);
@@ -705,6 +951,7 @@ async function openEditor() {
         el.preview.textContent = text || '(nothing would be injected — every field is empty)';
         el.previewMeta.textContent = `~${estimateTokens(text)} tokens · depth ${Math.round(Number(el.depth.value) || 0)} · pressure ${el.pressure.checked ? `${pressure}/100` : 'off'}`;
         el.roomMeta.textContent = `reply cap ${Math.max(0, Math.round(Number(el.roomMax.value) || 0))} tokens`;
+        el.memoryMeta.textContent = `~${Math.max(0, Math.round(Number(el.memoryTokens.value) || 0))} tokens`;
     };
 
     root.querySelectorAll('textarea, input, select').forEach(input => {
@@ -712,6 +959,86 @@ async function openEditor() {
         input.addEventListener('change', updatePreview);
     });
     el.close.addEventListener('click', close);
+
+    const collectOverride = (patch = {}) => {
+        const current = (avatar && settings.characterOverrides[avatar]) || {};
+        return {
+            enabled: true,
+            ...current,
+            kind: el.kind.value,
+            goal: el.goal.value,
+            notes: el.notes.value,
+            ...patch,
+        };
+    };
+
+    el.custom.addEventListener('change', () => {
+        el.notes.disabled = !el.custom.checked;
+        if (!el.custom.checked) {
+            el.kind.value = globalKind;
+            el.goal.value = globalGoal;
+            el.notes.value = '';
+        }
+        updatePreview();
+    });
+
+    el.clearOverride.addEventListener('click', () => {
+        el.custom.checked = false;
+        el.notes.disabled = true;
+        el.kind.value = globalKind;
+        el.goal.value = globalGoal;
+        el.notes.value = '';
+        if (avatar) {
+            delete settings.characterOverrides[avatar];
+            getContext().saveSettingsDebounced();
+            refreshInjection();
+        }
+        updatePreview();
+        toastr.info(`${currentName} now uses the global inner self.`, 'Inner Selves');
+    });
+
+    el.forge.addEventListener('click', async () => {
+        const context = getContext();
+        const character = context.characters?.[context.characterId];
+        if (!character) {
+            toastr.warning('Open a character chat first.', 'Inner Selves');
+            return;
+        }
+        el.forge.disabled = true;
+        el.forgeLabel.textContent = 'Building from card…';
+        try {
+            const { system, prompt } = buildForgePrompt({ character, userName: context.name1 || 'you' });
+            const raw = await callTextModel({
+                settings,
+                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                system,
+                prompt,
+                maxTokens: 420,
+            });
+            const result = parseForgeReply(raw);
+            if (!result.kind && !result.goal) {
+                throw new Error('The model returned nothing usable.');
+            }
+            el.custom.checked = true;
+            el.notes.disabled = false;
+            el.kind.value = result.kind || el.kind.value;
+            el.goal.value = result.goal || el.goal.value;
+            el.notes.value = result.notes.join('\n');
+            if (avatar) {
+                settings.characterOverrides[avatar] = collectOverride();
+                context.saveSettingsDebounced();
+                refreshInjection();
+            }
+            updatePreview();
+            toastr.success(`Inner self built for ${currentName}.`, 'Inner Selves');
+        } catch (error) {
+            console.error('[Inner Selves] Forge failed', error);
+            toastr.error(String(error?.message || error), 'Inner Selves');
+        } finally {
+            el.forge.disabled = false;
+            el.forgeLabel.textContent = 'Build inner self from card';
+        }
+    });
 
     el.reset.addEventListener('click', () => {
         el.kind.value = DEFAULTS.kind;
@@ -724,20 +1051,24 @@ async function openEditor() {
         el.depth.value = String(DEFAULTS.depth);
         el.pressure.checked = DEFAULTS.pressure;
         el.pressureStep.value = String(DEFAULTS.pressureStep);
+        el.custom.checked = false;
+        el.notes.value = '';
+        el.notes.disabled = true;
         el.roomProfile.value = '';
         el.roomTail.value = String(DEFAULTS.roomTail);
         el.roomHistory.value = String(DEFAULTS.roomHistory);
         el.roomMax.value = String(DEFAULTS.roomMaxTokens);
         el.roomBudget.value = String(DEFAULTS.roomBudget);
+        el.memoryEvery.value = String(DEFAULTS.memoryEvery);
+        el.memoryKeep.value = String(DEFAULTS.memoryKeepRecent);
+        el.memoryTokens.value = String(DEFAULTS.memoryMaxTokens);
+        el.memoryInject.checked = Boolean(DEFAULTS.memoryInject);
         updatePreview();
         toastr.info('Defaults restored. Press Save to keep them.', 'Inner Selves');
     });
 
     el.save.addEventListener('click', () => {
-        patchSettings({
-            kind: el.kind.value,
-            goal: el.goal.value,
-            rules: el.rules.value,
+        const patch = {
             format: el.format.value,
             color: safeColor(el.color.value, DEFAULT_COLOR),
             label: el.label.value.trim() || DEFAULT_LABEL,
@@ -747,10 +1078,32 @@ async function openEditor() {
             pressureStep: Math.min(10, Math.max(1, Math.round(Number(el.pressureStep.value) || DEFAULT_PRESSURE_STEP))),
             roomProfile: el.roomProfile.value,
             roomTail: Math.min(8, Math.max(0, Math.round(Number(el.roomTail.value) || 0))),
-            roomHistory: Math.min(24, Math.max(0, Math.round(Number(el.roomHistory.value) || 0))),
+            roomHistory: Math.min(6, Math.max(0, Math.round(Number(el.roomHistory.value) || 0))),
             roomMaxTokens: Math.min(1000, Math.max(40, Math.round(Number(el.roomMax.value) || ROOM_DEFAULTS.roomMaxTokens))),
             roomBudget: Math.min(6000, Math.max(300, Math.round(Number(el.roomBudget.value) || ROOM_DEFAULTS.roomBudget))),
-        });
+            memoryEvery: Math.min(60, Math.max(2, Math.round(Number(el.memoryEvery.value) || MEMORY_DEFAULTS.memoryEvery))),
+            memoryKeepRecent: Math.min(40, Math.max(0, Math.round(Number(el.memoryKeep.value) || 0))),
+            memoryMaxTokens: Math.min(800, Math.max(60, Math.round(Number(el.memoryTokens.value) || MEMORY_DEFAULTS.memoryMaxTokens))),
+            memoryInject: el.memoryInject.checked,
+        };
+
+        if (el.custom.checked && avatar) {
+            patch.characterOverrides = { ...settings.characterOverrides, [avatar]: collectOverride() };
+        } else {
+            patch.kind = el.kind.value;
+            patch.goal = el.goal.value;
+            patch.rules = el.rules.value;
+            if (avatar) {
+                const rest = { ...settings.characterOverrides };
+                delete rest[avatar];
+                patch.characterOverrides = rest;
+            }
+        }
+        if (!el.custom.checked && !patch.rules) {
+            patch.rules = el.rules.value;
+        }
+
+        patchSettings(patch);
         toastr.success('Inner selves updated.', 'Inner Selves');
         close();
     });
@@ -792,29 +1145,36 @@ async function bootstrap() {
     on('APP_READY', () => {
         refreshInjection();
         renderReadout();
+        updateMemoryReadout();
     });
-    on('CHAT_CHANGED', () => {
-        if (roomPopup) {
-            try {
-                roomPopup.complete(POPUP_RESULT.CANCELLED);
-            } catch (error) {
-                console.error('[Inner Selves] Could not close the room on chat change', error);
-            }
+    const onChatSwitch = () => {
+        refreshInjection();
+        renderReadout();
+        updateMemoryReadout();
+        if (roomDock) {
+            refreshRoomHeader();
+            renderRoomLog();
+            setRoomStatus('');
         }
-        refreshInjection();
-        renderReadout();
-    });
-    on('CHAT_LOADED', () => {
-        refreshInjection();
-        renderReadout();
-    });
+        roomQueue = Promise.resolve();
+    };
+    on('CHAT_CHANGED', onChatSwitch);
+    on('CHAT_LOADED', onChatSwitch);
     on('GENERATION_STARTED', () => {
         refreshInjection();
     });
-    on('MESSAGE_RECEIVED', messageId => onMessageReceived(messageId));
+    on('MESSAGE_RECEIVED', (messageId, type) => onMessageReceived(messageId, type));
+    on('MESSAGE_SWIPED', () => {
+        const settings = getSettings();
+        if (!settings.enabled || !settings.roomAuto) {
+            return;
+        }
+        window.setTimeout(() => scheduleRoomScene(latestAssistantIndex(), false), 500);
+    });
 
     refreshInjection();
     renderReadout();
+    updateMemoryReadout();
 }
 
 jQuery(() => {

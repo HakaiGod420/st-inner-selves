@@ -2,57 +2,57 @@
 
 # Inner Selves
 
-**Every character gets a voice in their head — and it wants you.**
+**Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-1.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-2.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
-<img src="docs/chat.png" alt="Inner Machi lines rendered in purple italics under the character's reply" width="880">
+<img src="docs/room.png" alt="The floating Inner Room: narration, Inner Machi in purple italics and Machi speaking, next to the main chat" width="880">
 
 </div>
 
 ---
 
-## The problem
+## What it is
 
-Writing the inner-self mechanic into a character card works — once. Then you import a second character and paste the
-same wall of rules again. Every card carries its own copy, the format instruction burns a long `<span style="...">`
-tag on every line the model remembers to write, and nothing keeps track of the "never instant, needs build-up" part
-from one reply to the next. When the prompt drifts, you edit every card you own.
-
-Inner Selves moves the mechanic out of the card and into the extension. The card holds the character; the extension
-holds the inner self.
+The main chat stays clean: the character talks, acts and remembers. Their inner self lives in the **Inner Room** — a
+floating side window that runs by itself after every reply, where the inner self moves around the scene, touches you
+and speaks while the physical character can only speak back. Old chat is folded into a running **memory** so long
+stories keep their facts without carrying every message. A **from-card** builder writes a tailored inner self for any
+character card.
 
 ## What it does
 
-- **On for every character by default.** No setup per card — enable the extension and every character has an inner
-  self on the next reply. Import a new card, it has one too.
-- **Your prompt, editable.** The default is the full "Inner Selves" ruleset (existence, visibility, kind, goal,
-  interaction, takeover). *Kind*, *Goal*, *Rules* and *Format* are separate fields you can rewrite in plain words —
-  what kind of inner self they are and what they want is never hard-coded.
-- **One compact block, injected at depth.** A single system message is placed one message above the last user
-  message (configurable depth 0–20), so the rules stay close to the generation point instead of living in every
-  card. Blank fields are skipped. `{{char}}` and `{{user}}` stay as macros and are resolved by SillyTavern.
-- **Cheap to write, pretty to read.** The model writes `[IS Machi] text` on its own line — about 3 tokens instead
-  of a full `<span>` tag. The extension's message-formatter hook rewrites it to the colored, italic
-  `Inner Machi:` line at render time, in history, swipes and old messages alike. The chat log keeps the short marker.
-- **Takeover pressure that actually builds up.** A per-chat counter (stored in chat metadata) climbs every time the
-  inner self speaks, and a ~25-token state line tells the model which stage it is in — teasing, pushing, plotting,
-  reaching for the body, or brief control. It never starts at "control"; that has to be earned over dozens of replies.
-- **Inner Room.** A separate window where the inner selves are present as voices and presences: they cannot move
-  objects, but they can act on you directly — a hand at your face, a touch you feel as a faint phantom pressure —
-  and the physical character can answer them (or you) in the same room. It runs on its own tiny prompt and can use
-  its own connection profile, so a cheap fast model can carry it.
-- **Group chat colors.** Other characters' inner selves get their own palette color, so you can tell who is
-  whispering in whose head.
-- **Mobile, tablet and desktop.** The editor is a dialog that reflows to a single column on phones, with 16px inputs
-  and full-width buttons; the settings drawer stays inside its column.
-- **No keys, no dependencies, no build step.** The main chat makes no extra API calls; the Inner Room is the one
-  place that makes its own small call, and it never touches the main chat's context.
+- **Inner Room, automatic.** After every character reply a short side scene is written and shown in a floating
+  window (no typing from you, no extra chat log to manage). The inner self acts around the scene and touches `{{user}}`
+  directly — a faint phantom pressure on the skin — while the physical character is limited to dialogue. There is
+  **Redo scene** and **Clear**; the room never asks you to type.
+- **The main chat stays normal.** Inner voices are off in the main prompt by default, so roleplay is not flooded with
+  thoughts. A **classic mode** switch brings the old behaviour back: inner-self rules injected at depth + `[IS Name]`
+  lines rendered in color inside the main chat.
+- **Chat memory.** Old messages are summarized into one running summary with a short list of facts, using the room's
+  cheap connection. The compact block is injected into the main prompt (`[Story memory — earlier chat, summarized]`)
+  so the model knows what happened earlier in a few dozen tokens. Summarize every N messages, keep the newest N
+  verbatim, tune the length; **Summarize now** in the drawer, and the readout shows `X/Y msgs summarized`.
+- **Build inner self from card.** For any character, one click asks the room connection to read the card (description,
+  personality, scenario, greeting, examples) and write a tailored **Kind**, **Goal** and **Character notes** for that
+  character alone. Overrides are stored per character; every other character keeps the global inner self.
+- **Your prompt, editable.** *Kind*, *Goal*, *Rules* and *Format* are plain fields. The shipped default is the full
+  adult Inner Selves ruleset, and `{{char}}` / `{{user}}` stay as macros — the extension fills them where needed.
+- **Cheap model friendly.** Room scenes, summaries and card builds all use one chosen **Connection Manager profile**
+  (or the main connection if none). Profile calls skip the preset/instruct prompts, so a small fast model can carry
+  all of it without touching the main chat's context.
+- **Token-smart.** Room calls send one compact system prompt (room rules + Kind/Goal + optional notes, pressure line
+  and memory when present), the newest few main-chat lines and at most a couple of previous scenes; oldest is trimmed
+  to the prompt budget. Reply cap and budget are adjustable and the status line shows the last estimate.
+- **Mobile, tablet, desktop.** The room docks bottom-right on desktop and becomes a bottom sheet on phones; the editor
+  reflows to one column with 16px inputs.
+- **No keys, no dependencies, no build step.**
 
-<img src="docs/editor.png" alt="The Inner Selves editor: Kind, Goal, Rules and Format fields with preview" width="820">
-<img src="docs/mobile.png" alt="The same editor on a phone-sized viewport" width="260">
+<img src="docs/chat.png" alt="Main chat with no inner-voice markup — the roleplay stays clean" width="820">
+<img src="docs/forge.png" alt="Build inner self from card: tailored Kind, Goal and Character notes for one character" width="820">
+<img src="docs/room-settings.png" alt="Inner Room settings: connection profile, context lines, previous scenes, reply cap, prompt budget" width="820">
 
 <sub>Screenshots use a lightly edited sample prompt to keep the page clean. The shipped default is the full Inner Selves
 ruleset — every field is yours to change.</sub>
@@ -68,147 +68,103 @@ https://github.com/HakaiGod420/st-inner-selves
 **Manual** — download [the zip](https://github.com/HakaiGod420/st-inner-selves/releases/latest), unzip it, and drop
 the folder into `SillyTavern/public/scripts/extensions/third-party/`. Reload SillyTavern.
 
-Requires **SillyTavern 1.19 or newer** — it relies on the message-formatter hook (`context.messageFormatter.addHook`)
-introduced in 1.19. Tested on **1.20.1**.
+Requires **SillyTavern 1.19 or newer** (tested on 1.20.1). The classic main-chat mode relies on the message-formatter
+hook introduced in 1.19.
 
 ## Using it
 
-- *Extensions* drawer → **Inner Selves** (or the wand menu → **Inner Selves**).
-- **Enabled for all characters** — the master switch. Off means no injection and no marker rendering.
-- **Edit kind, goal & rules** — opens the editor: four prompt fields, *Look & injection* (voice color, label,
-  injection depth, pressure on/off, pressure per reply), and an *Injected prompt preview* with a live token estimate
-  and the pressure that will be sent for the current chat.
-- **Takeover pressure** — the switch for the counter; the pill shows this chat's current value and stage.
-  **Reset pressure in this chat** zeroes it for the open chat without touching anything else.
-- **Open Inner Room** — opens the side scene described below (needs an open character chat).
-- **Reset to default** inside the editor restores the default prompt (press Save to keep it). The editor also holds
-  the *Inner Room* settings: room connection, context tail, history, reply cap and prompt budget.
+*Extensions* drawer → **Inner Selves**:
 
-Only the fields you edit are stored; everything else follows the extension's defaults.
+- **Enabled** — master switch.
+- **Open Inner Room** — shows the floating room (docks bottom-right; bottom sheet on mobile).
+- **Edit kind, goal & rules** — the editor: Kind, Goal, Rules, Format; *Look & injection* (classic-mode color, label,
+  depth, pressure); **This character** (custom toggle, **Build inner self from card**, Character notes); *Inner Room*
+  (connection, main-chat lines in context, previous scenes, reply cap, prompt budget); *Chat memory* (every N, keep
+  newest N, summary length, inject toggle); and a live *Injected prompt preview*.
+- **Run the room after each reply** / **Show the room when a scene arrives** — auto-run and auto-show.
+- **Summarize old chat (memory)** + readout + **Summarize now**.
+- **Show inner voices in the main chat (classic)** — opt-in main-chat injection and `[IS Name]` rendering.
+- **Takeover pressure** + readout + **Reset pressure in this chat** — the counter now advances with each room scene
+  (or with inner markers in classic mode) and is shown to the room model as a short stage line.
 
-## Inner Room
+Also in the wand menu (opens the editor).
 
-<img src="docs/room.png" alt="The Inner Room: Jack's message, narration, Inner Machi in purple italics and Machi's reply" width="760">
+## The Inner Room
 
-A small window, separate from the main chat, where the inner selves get to *do* things instead of only narrating
-from inside the character's head. Open it from **Inner Selves → Open Inner Room**.
+- **What happens:** after each assistant reply the extension queues one scene for that message. A scene is a short
+  roleplay beat: narration, `[IS Machi]` lines (actions and speech — the inner self moving through the scene, touching
+  and teasing you) and `[Machi]` lines (the physical character — dialogue only). Replies are parsed line by line;
+  multi-line quotes stay with their marker; unknown brackets stay narration.
+- **Where it lives:** scenes are stored per chat in chat metadata (cap 30 scenes; up to 8 shown, last 2 sent back to
+  the model for continuity). Switching chats re-renders the room; **Clear** empties it for the open chat; **Redo scene**
+  rewrites the scene for the latest reply.
+- **How it is called:** *Room connection* = main chat connection, or any Connection Manager profile. Profile calls use
+  `ConnectionManagerRequestService.sendRequest(profileId, messages, maxTokens, { includePreset: false,
+  includeInstruct: false })`; if a profile errors, that turn falls back to the main connection.
+- **Token shape:** system prompt (rules + Kind + Goal + notes + pressure + memory) → one assistant message with the
+  kept previous scenes → one user instruction to write the scene. Tail (main chat lines) rides inside the system
+  message. Budget trimming drops the oldest scenes first. Measured with a light model: first scene ≈ 545 prompt
+  tokens → 219 completion tokens at the 220 cap; with four tail lines and one prior scene ≈ 830 in.
 
-- **What the room is.** A quiet side scene inside the character's head. Inner selves are present as voices and
-  presences: they cannot move objects or change the physical world, but they can interact with you directly in the
-  room (touch, lean in, tease — a faint phantom sensation on the skin) and with the physical character. The
-  physical character hears them here and can answer, argue, react or stay silent; you can speak and act too.
-- **Who talks.** You type a line (or press **Let them act** to wait quietly and let them move). The reply is parsed
-  line by line: `[IS Machi] …` renders as the colored inner voice, `[Machi] …` as the physical character's line,
-  everything else as narration. Multi-line quotes stay together.
-- **Its own connection.** *Room connection* in the editor picks **Main chat connection** or any Connection Manager
-  profile. With a profile the room calls that profile directly — `includePreset` and `includeInstruct` are off, so
-  the profile's preset prompts are not added — which makes it the natural place for a cheaper or faster model. No
-  profile selected, or a profile that fails, falls back to the main chat connection for that turn.
-- **Token-smart by design.** Every room call sends one compact system prompt: the room rules, the inner self's
-  *Kind* (only that field, not the whole ruleset) and *Goal* (with `{{char}}` / `{{user}}` filled in by the
-  extension), plus the last **Main chat lines in context** (default 2) and the last **Room history** turns
-  (default 8). Oldest history is dropped first until the prompt fits **Prompt budget** (default 1400 tokens) and the
-  reply is capped by **Reply cap** (default 220 tokens). A typical first exchange is ~430 tokens in and ≤220 out.
-  The status line under the log shows the estimate for the call that just ran.
-- **Per chat.** The room's log lives in that chat's metadata (cap: 80 turns), survives reloads and is separate for
-  every chat. **Clear** empties it for the current chat; switching chats closes the room.
+## Chat memory
 
-<img src="docs/room-settings.png" alt="Inner Room settings inside the editor: connection profile, context tail, history, reply cap and prompt budget" width="760">
+- **When:** after each room scene (and on **Summarize now**) the extension checks whether at least *every N* messages
+  past the summarized point are eligible (everything except the newest *keep* messages). If so it folds them into the
+  running summary.
+- **What it sends:** the previous summary, the previous facts and the new messages as compact `Name: text` lines.
+  The model must answer in `SUMMARY:` / `FACTS:` format; parsing tolerates missing labels, `-`, `*`, `•` and numbered
+  facts, and caps facts at 12.
+- **What it stores:** `chat metadata → innerSelves.memory = { text, facts, upto, updatedAt }`. `upto` is how many of
+  the oldest usable messages are already folded in, so each pass only sends what is new.
+- **What it injects:** when *Inject memory into the main prompt* is on, `setExtensionPrompt('st-inner-selves-memory',
+  block, IN_CHAT, depth 2)` adds a compact block: the summary plus `Remember: fact; fact; fact.` — trimmed to the
+  token limit. Measured: 282-char summary + 3 facts ≈ 117 tokens.
 
-## How it works
+## Build inner self from card
 
-### The injected block
+**This character → Build inner self from card** reads the active card (name, description ≤1800 chars, personality,
+scenario, greeting, example dialogue) and asks the room connection for:
 
-With default settings the whole thing is one message like this (abridged):
+- `KIND:` how this character's inner self behaves and speaks,
+- `GOAL:` what it wants for them and `{{user}}`,
+- `NOTES:` 3–6 lines of things a scene writer must remember.
 
-```
-[Inner Selves]
-Who they are: Inner selves keep the same core personality as their physical counterpart, but they are more
-uninhibited, blunt and forward. …
-What they want: Every inner self is exclusively and intensely in love with {{user}}. …
-How it works: Inner selves have existed alongside their physical counterpart since birth. …
-How to write it: … Inner-self lines sit on their own line and start with a marker: [IS {{char}}] …
-[Inner self pressure: 62/100 — plot. The inner self is plotting — looking for moments to steer the body toward
-{{user}}, tugging at feelings and impulses.]
-```
+The result is saved as a per-character override (`characterOverrides[avatar]`), switches on *Use a custom inner self
+for this character*, and feeds the room prompt (notes included). Global fields stay untouched for all other
+characters; **Use global defaults** clears the override. The reply parser is tolerant (bare text becomes the Kind,
+bullets of any style accepted, notes capped at 8).
 
-About 1,970 characters at depth 1 (roughly 500–530 tokens at 4 characters per token). The worked examples from the
-original card prompt are not sent — the format field explains the marker in three lines, and the model learns from
-the first rendered reply. Set depth to 0 if you want it glued to the newest message.
+## Classic mode (main-chat inner voices)
 
-### The marker
-
-The model writes:
-
-```
-Machi sets the bag down. Her fingers dig into the paper.
-[IS Machi] "Tell him already. He's not going to wait forever."
-"Photos? From one of my shows?"
-```
-
-The extension's formatter hook rewrites the marker line **before markdown** to the same shape the old card prompt
-tried to make the model type:
-
-```html
-<span style="color:#d66bff"><i><b>Inner Machi:</b> "Tell him already. He's not going to wait forever."</i></span>
-```
-
-- The label is editable (`Inner {name}` by default); the redundant `Inner` prefix is stripped if the model writes
-  `[IS Inner Machi]`.
-- Markdown emphasis inside the line keeps working; the label is HTML-escaped; the color must be a hex value.
-- Bolded markers (`**[IS Machi]**`) and `[IS: Machi]` are accepted. If the model writes a literal colored
-  `<span>` instead, it passes through untouched.
-- The sanitizer runs after the hook, so the result is clean in every theme.
-
-### Takeover pressure
-
-| Pressure | Stage | What the model is told |
-| --- | --- | --- |
-| 0–24 | `tease` | whispering in thought — needling, teasing, making its wishes known |
-| 25–49 | `push` | openly pushing — arguing harder, bolder demands, small schemes |
-| 50–74 | `plot` | plotting — looking for moments to steer the body toward the user |
-| 75–99 | `reach` | testing the body's control in fleeting moments |
-| 100 | `control` | can briefly seize control during charged moments — always building up |
-
-Every assistant reply that contains an inner-self marker adds **Pressure per reply** (default 2) to the chat's
-counter, capped at 100. Zero pressure injects no pressure line at all. The counter lives in the chat's metadata, so
-each chat has its own and it survives reloads. Turn the switch off and both the counting and the line disappear.
+Turn on *Show inner voices in the main chat*. The old ruleset is injected at depth (configurable 0–20) and `[IS Name]`
+lines are rendered in the main chat as the colored italic `Inner Name:` label, in history and swipes too. `Kind` and
+`Goal` come from the per-character override when one exists, otherwise the global fields. Takeover pressure then
+counts inner markers in the main reply. Off by default.
 
 ## Compatibility notes
 
-- **Group chats:** SillyTavern resolves `{{char}}` in the injected block; each inner self's marker uses its own
-  name, and any name other than the speaking character's gets a stable palette color.
-- **Per-character overrides** are not in 1.1 yet — the prompt is global by design so every character always has an
-  inner self. (The editor is the place to make it fit a specific cast.)
-- **Inner Room connection profiles** come from SillyTavern's built-in Connection Manager (*Extensions → Connection
-  Manager → Create connection profile*). With none selected — or none created — the room uses the main chat
-  connection. A profile that errors falls back to the main connection for that turn.
-- **Older SillyTavern builds** without `messageFormatter.addHook` will still get the injection, but `[IS Name]`
-  markers will show as raw text; the console logs a warning. Update to 1.19+.
-- **Disabling** the extension stops rendering as well as injection, so old markers in history show raw until you
-  switch it back on. That is intentional — nothing touches messages while it is off.
+- **Connection Manager** is built into SillyTavern; profiles live under *Extensions → Connection Manager → Create
+  connection profile*. Nothing extra to install.
+- **Group chats:** classic mode resolves `{{char}}` in the injected block and other names get palette colors in the
+  room; per-character overrides follow the open character.
+- **Older SillyTavern builds** without `messageFormatter.addHook` still get the room and memory; only classic-mode
+  colored rendering needs 1.19+.
+- **Disabling** stops new scenes, summaries and injection. Existing room scenes and memory stay in the chat metadata.
 
 ## Development
 
 ```
-src/inner.js         pure logic: default prompt blocks, tiers, marker renderer, colors   (no SillyTavern imports)
-src/room.js          pure logic: room prompt, token-budgeted request builder, reply parser
-index.js             SillyTavern glue: settings, injection, formatter hook, pressure, editor, Inner Room window
-settings.html        settings drawer template
-modal.html           editor template
-room.html            Inner Room window template
-style.css            responsive styles (desktop / tablet / phone)
-test/inner.test.mjs  53 checks   test/room.test.mjs  69 checks
+src/inner.js    pure logic: default prompt blocks, tiers, marker renderer, colors       (no SillyTavern imports)
+src/room.js     pure logic: room scene prompt, token-budgeted request, scene parser
+src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory injection
+src/forge.js    pure logic: card field reader, from-card prompt/parser
+index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
+settings.html / modal.html / room.html / style.css
+test/inner.test.mjs (53)  room.test.mjs (68)  memory.test.mjs (38)  forge.test.mjs (20)
 ```
 
-Both test files copy their module to `.mjs` so plain Node can import it. They cover prompt assembly, tier
-boundaries, marker parsing (escaping, bolded markers, mid-line brackets, multi-character colors), label templating,
-the room rules and cast prompt, the token budget and trim order, the fallback transcript and the room reply parser
-(narration grouping, multi-line quotes, unknown brackets).
-
 ```bash
-node test/inner.test.mjs
-node test/room.test.mjs
+node test/inner.test.mjs && node test/room.test.mjs && node test/memory.test.mjs && node test/forge.test.mjs
 ```
 
 ## License

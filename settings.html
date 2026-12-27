@@ -7,25 +7,51 @@
 
         <div class="inline-drawer-content">
             <p class="is-note">
-                Every character gets an inner self — the voice in their head that argues with them, pushes them toward
-                you, and wants them. On by default for all characters; tune what kind of inner self they are and what
-                they want.
+                Every character gets an inner self that acts in the <b>Inner Room</b> — a floating side scene that runs by
+                itself after each reply. The main chat stays clean: inner voices live in the room, not in the roleplay.
             </p>
 
             <label class="is-switch">
                 <input type="checkbox" id="is-enabled">
-                <span>Enabled for all characters</span>
+                <span>Enabled</span>
             </label>
+
+            <button type="button" id="is-open-room" class="menu_button is-wide">
+                <i class="fa-solid fa-door-open" aria-hidden="true"></i>
+                <span>Open Inner Room</span>
+            </button>
 
             <button type="button" id="is-edit" class="menu_button is-wide">
                 <i class="fa-solid fa-pen" aria-hidden="true"></i>
                 <span>Edit kind, goal &amp; rules</span>
             </button>
 
-            <button type="button" id="is-open-room" class="menu_button is-wide">
-                <i class="fa-solid fa-door-open" aria-hidden="true"></i>
-                <span>Open Inner Room</span>
+            <label class="is-switch">
+                <input type="checkbox" id="is-room-auto">
+                <span>Run the room after each reply</span>
+            </label>
+
+            <label class="is-switch">
+                <input type="checkbox" id="is-room-show">
+                <span>Show the room when a scene arrives</span>
+            </label>
+
+            <label class="is-switch">
+                <input type="checkbox" id="is-memory-enabled">
+                <span>Summarize old chat (memory)</span>
+            </label>
+            <p class="is-note is-readout-line">
+                Memory: <span class="is-readout" id="is-memory-readout">not summarized yet</span>
+            </p>
+            <button type="button" id="is-summarize-now" class="menu_button is-wide">
+                <i class="fa-solid fa-book" aria-hidden="true"></i>
+                <span>Summarize now</span>
             </button>
+
+            <label class="is-switch">
+                <input type="checkbox" id="is-inject-main">
+                <span>Show inner voices in the main chat (classic)</span>
+            </label>
 
             <label class="is-switch">
                 <input type="checkbox" id="is-pressure">
@@ -34,13 +60,12 @@
             <p class="is-note is-readout-line">
                 This chat: <span class="is-readout" id="is-pressure-readout">0/100</span>
             </p>
-
             <button type="button" id="is-reset-pressure" class="menu_button is-wide">
                 <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
                 <span>Reset pressure in this chat</span>
             </button>
 
-            <p class="is-note is-hint">Also in the wand menu. <span class="is-marker-sample">[IS Name]</span> lines render as the colored inner voice.</p>
+            <p class="is-note is-hint">Also in the wand menu. <span class="is-marker-sample">[IS Name]</span> lines are the room format.</p>
         </div>
     </div>
 </div>

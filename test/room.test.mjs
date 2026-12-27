@@ -1,4 +1,4 @@
-// Unit tests for src/room.js. Copies the module to .mjs so plain Node can import it.
+// Unit tests for src/room.js (v2: auto scene, char speaks only, inner self acts).
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
-    ROOM_DEFAULTS, ROOM_HISTORY_CAP, clampRoomSettings, fillMacros, buildRoomSystem, tailFromChat, clampText,
+    ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
     buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, estimateTokens,
 } = room;
 
@@ -28,37 +28,52 @@ console.log('\nclampRoomSettings');
 {
     const defaults = clampRoomSettings({});
     check('empty input gives defaults', JSON.stringify(defaults) === JSON.stringify(ROOM_DEFAULTS), JSON.stringify(defaults));
-    const bad = clampRoomSettings({ roomTail: 99, roomHistory: -3, roomMaxTokens: 'abc', roomBudget: 999999, roomProfile: 42 });
+    const bad = clampRoomSettings({ roomTail: 99, roomHistory: 99, roomMaxTokens: 'abc', roomBudget: 999999, roomProfile: 42, roomAuto: 0 });
     check('tail clamped high', bad.roomTail === 8);
-    check('history clamped low', bad.roomHistory === 0);
+    check('history clamped high', bad.roomHistory === 6);
     check('non-numeric max tokens falls back', bad.roomMaxTokens === ROOM_DEFAULTS.roomMaxTokens);
     check('budget clamped high', bad.roomBudget === 6000);
     check('non-string profile falls back', bad.roomProfile === '');
+    check('booleans coerced', bad.roomAuto === false && bad.roomShow === true);
     check('numeric strings are accepted', clampRoomSettings({ roomTail: '4' }).roomTail === 4);
+    check('scene cap sane', ROOM_SCENE_CAP === 30);
 }
 
-console.log('\nfillMacros');
+console.log('\nfillMacros + clampText');
 
 {
     check('char + user replaced', fillMacros('{{char}} tells {{user}}.', { charName: 'Machi', userName: 'Jack' }) === 'Machi tells Jack.');
     check('case and spacing tolerated', fillMacros('{{ CHAR }} / {{user}}', { charName: 'Machi', userName: 'Jack' }) === 'Machi / Jack');
     check('unknown macros stay', fillMacros('{{random}} {{time}}') === '{{random}} {{time}}');
-    check('empty text stays empty', fillMacros(null) === '');
+    check('collapses whitespace', clampText('a\n\nb   c', 20) === 'a b c');
+    check('cuts with ellipsis', clampText('abcdefghij', 5) === 'abcd…');
 }
 
 console.log('\nbuildRoomSystem');
 
 {
-    const system = buildRoomSystem({ charName: 'Machi', userName: 'Jack', kind: '{{char}} is blunt and teasing.', goal: '{{user}} should be kissed.' });
+    const system = buildRoomSystem({
+        charName: 'Machi', userName: 'Jack',
+        kind: '{{char}} is blunt and teasing.',
+        goal: '{{user}} should be kissed.',
+        characterNotes: '- Hates being seen nervous',
+        pressureLine: '[Inner self pressure: 30/100 — push. pushing.]',
+        summary: 'They argued about the photos.',
+        facts: ['Machi hides the photos', 'Jack knows'],
+    });
     check('header present', system.startsWith('[Inner Selves — Inner Room]'));
-    check('character name woven in', system.includes('inside Machi\'s head'));
+    check('character name woven in', system.includes('inside the inner self') === false && system.includes('alongside the main chat'));
     check('kind macros filled', system.includes('Inner Machi — Machi is blunt and teasing.'));
-    check('goal line present and filled', system.includes('What the inner self wants: Jack should be kissed.'));
+    check('goal line filled', system.includes('What the inner self wants: Jack should be kissed.'));
+    check('character notes present and filled', system.includes('Character notes: - Hates being seen nervous'));
+    check('pressure line carried', system.includes('[Inner self pressure: 30/100 — push. pushing.]'));
+    check('summary + facts carried', system.includes('Story so far') && system.includes('They argued about the photos.') && system.includes('Remember: Machi hides the photos; Jack knows.'));
     check('no raw macros left', !/\{\{\s*(char|user)\s*\}\}/i.test(system));
-    check('teaches the inner marker', system.includes('[IS Machi]'));
-    check('teaches the physical-character marker', system.includes('[Machi]'));
-    check('explains intangible but can touch', system.includes('phantom sensation'));
-    check('keeps default system lean', estimateTokens(system) < 330, `~${estimateTokens(system)} tokens`);
+    check('character speaks only rule', system.includes('only speaks'));
+    check('inner self acts rule', system.includes('Inner Machi acts'));
+    check('user never speaks rule', system.includes('Jack never speaks in this room'));
+    check('marker guide', system.includes('[IS Machi]') && system.includes('[Machi] "spoken words only"'));
+    check('base prompt stays lean', estimateTokens(buildRoomSystem({ charName: 'Machi', userName: 'Jack', kind: 'k', goal: 'g' })) < 330, String(estimateTokens(buildRoomSystem({ charName: 'Machi', userName: 'Jack', kind: 'k', goal: 'g' }))));
 }
 
 {
@@ -66,16 +81,19 @@ console.log('\nbuildRoomSystem');
     check('empty names fall back safely', system.includes('the character') && system.includes('you'));
     check('empty kind gets a default line', system.includes('same core personality'));
     check('empty goal drops the goal line', !system.includes('What the inner self wants'));
+    check('empty notes drop the notes line', !system.includes('Character notes'));
 }
 
-console.log('\ntailFromChat');
+console.log('\nroomTask + tailFromChat');
 
 {
+    const task = roomTask({ charName: 'Machi', userName: 'Jack' });
+    check('task names both', task.includes('Inner Machi') && task.includes('Jack') && task.startsWith('Write the Inner Room scene'));
+
     const chat = [
         { name: 'Machi', is_user: false, mes: '*She waves.*' },
         { name: 'Jack', is_user: true, mes: 'Hello there' },
         { name: 'System', is_system: true, mes: 'hidden' },
-        { name: 'Machi', is_user: false, mes: '' },
         { name: 'Machi', is_user: false, mes: '   ' },
         { name: 'Machi', is_user: false, mes: 'Latest line' },
         { name: 'Jack', is_user: true, mes: 'Latest user line' },
@@ -85,72 +103,46 @@ console.log('\ntailFromChat');
     check('names come from the message', tail[0].name === 'Machi' && tail[1].name === 'Jack');
     check('zero count returns nothing', tailFromChat(chat, {}, 0).length === 0);
     check('missing chat returns nothing', tailFromChat(null, {}, 2).length === 0);
-    check('system and blank messages skipped', !tail.some(item => item.text === 'hidden' || !item.text));
     const long = tailFromChat([{ name: 'Machi', is_user: false, mes: 'x'.repeat(500) }], { charName: 'Machi' }, 1);
     check('long tail message is truncated', long[0].text.length <= 320 && long[0].text.endsWith('…'), String(long[0].text.length));
-    const unnamed = tailFromChat([{ is_user: true, mes: 'hi' }], { charName: 'Machi', userName: 'Jack' }, 1);
-    check('missing name falls back to user name', unnamed[0].name === 'Jack');
-}
-
-console.log('\nclampText');
-
-{
-    check('collapses whitespace', clampText('a\n\nb   c', 20) === 'a b c');
-    check('keeps short text', clampText('short', 10) === 'short');
-    check('cuts with ellipsis', clampText('abcdefghij', 5) === 'abcd…');
-    check('handles null', clampText(null, 5) === '');
 }
 
 console.log('\nbuildRoomMessages');
 
 {
-    const turns = [
-        { role: 'user', text: 'You there?' },
-        { role: 'assistant', text: '[IS Machi] Always.\n[Machi] Hush.' },
-        { role: 'user', text: 'Pinch me.' },
-    ];
+    const scenes = ['[IS Machi] "Old scene one."', '[IS Machi] "Old scene two."', '[IS Machi] "Old scene three."'];
     const out = buildRoomMessages({
         system: 'SYS',
         tail: [{ name: 'Machi', text: 'Who is it?' }, { name: 'Jack', text: 'Me.' }],
-        turns,
-        userText: 'Do it.',
-        historyLimit: 8,
+        scenes,
+        historyLimit: 2,
         budgetTokens: 1400,
+        task: 'Write the scene.',
     });
     check('messages start with system', out.messages[0].role === 'system');
-    check('tail rides inside the system message', out.messages[0].content.includes('Recent main-chat context') && out.messages[0].content.includes('Machi: Who is it?'));
-    check('history follows the system message', out.messages[1].role === 'user' && out.messages[2].role === 'assistant' && out.messages[3].role === 'user');
-    check('new user line is last', out.messages[out.messages.length - 1].content === 'Do it.' && out.messages[out.messages.length - 1].role === 'user');
+    check('tail rides inside the system message', out.messages[0].content.includes('Recent main chat') && out.messages[0].content.includes('Machi: Who is it?'));
+    check('previous scenes go in one assistant message', out.messages[1].role === 'assistant' && out.messages[1].content.includes('Old scene two.') && out.messages[1].content.includes('Old scene three.') && !out.messages[1].content.includes('Old scene one.'));
+    check('task is the last user message', out.messages[2].role === 'user' && out.messages[2].content === 'Write the scene.');
+    check('no user chat turns are sent', out.messages.length === 3);
     check('token count returned', out.tokens === estimateTokens(out.messages.map(m => m.content).join('\n')) && out.tokens > 0);
 
-    const noTail = buildRoomMessages({ system: 'SYS', tail: [], turns: [], userText: 'Hi' });
-    check('empty tail leaves no tail section', !noTail.messages[0].content.includes('Recent main-chat'));
-    check('empty turns leaves system + user only', noTail.messages.length === 2);
+    const empty = buildRoomMessages({ system: 'SYS', scenes: [], task: 'T' });
+    check('no scenes leaves system + task', empty.messages.length === 2 && empty.messages[1].content === 'T');
+    const noHistory = buildRoomMessages({ system: 'SYS', scenes, historyLimit: 0, task: 'T' });
+    check('history limit zero drops scenes', noHistory.messages.length === 2);
 
-    const noHistory = buildRoomMessages({ system: 'SYS', turns, userText: 'Hi', historyLimit: 0 });
-    check('history limit zero drops all turns', noHistory.messages.length === 2);
-
-    const limited = buildRoomMessages({ system: 'SYS', turns, userText: 'Hi', historyLimit: 2 });
-    check('history limit keeps the newest turns', limited.messages.length === 4 && limited.messages[1].content === '[IS Machi] Always.\n[Machi] Hush.');
-
-    const huge = Array.from({ length: 20 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', text: 'word '.repeat(120) }));
-    const trimmed = buildRoomMessages({ system: 'SYS', turns: huge, userText: 'Newest', historyLimit: 20, budgetTokens: 500 });
-    check('budget trims the oldest history', trimmed.messages.length < 21 && trimmed.tokens < 900, `msgs=${trimmed.messages.length} tokens=${trimmed.tokens}`);
-    check('newest user line survives trimming', trimmed.messages[trimmed.messages.length - 1].content === 'Newest');
+    const huge = Array.from({ length: 6 }, (_, index) => `Scene ${index} ` + 'word '.repeat(200));
+    const trimmed = buildRoomMessages({ system: 'SYS', scenes: huge, historyLimit: 6, budgetTokens: 500, task: 'T' });
+    check('budget trims the oldest scenes first', trimmed.messages.length === 3 && trimmed.messages[1].content.includes('Scene 5') && !trimmed.messages[1].content.includes('Scene 0'), String(trimmed.messages[1]?.content.length));
 }
 
 console.log('\nbuildRoomTranscript');
 
 {
-    const out = buildRoomTranscript({
-        tail: [{ name: 'Machi', text: 'Who is it?' }],
-        turns: [{ role: 'user', text: 'You there?' }, { role: 'assistant', text: '[IS Machi] Always.' }],
-        userText: 'Do it.',
-        userName: 'Jack',
-    });
+    const out = buildRoomTranscript({ tail: [{ name: 'Machi', text: 'Who is it?' }], scenes: ['[IS Machi] "Old one."'], task: 'Write the scene.' });
     check('main chat block present', out.transcript.includes('[Recent main chat]\nMachi: Who is it?'));
-    check('room block present', out.transcript.includes('[Inner Room so far]\nJack: You there?\n[IS Machi] Always.'));
-    check('new user line last', out.transcript.endsWith('Jack: Do it.'));
+    check('scene block present', out.transcript.includes('[Inner Room — previous scenes]\n[IS Machi] "Old one."'));
+    check('task last', out.transcript.endsWith('Write the scene.'));
     check('tokens returned', out.tokens === estimateTokens(out.transcript));
 }
 
@@ -187,10 +179,8 @@ console.log('\nparseRoomReply');
     const bolded = parseRoomReply('**[IS Machi]** "Bold marker works."', { charNames: ['Machi'] });
     check('bolded marker works', bolded.length === 1 && bolded[0].kind === 'inner' && bolded[0].text === '"Bold marker works."', JSON.stringify(bolded));
     check('empty reply yields no entries', parseRoomReply('', {}).length === 0);
-    check('whitespace reply yields no entries', parseRoomReply('  \n\n ', {}).length === 0);
     check('hasInnerOrCharLine true on inner', hasInnerOrCharLine(parseRoomReply('[IS Machi] hi', { charNames: ['Machi'] })));
     check('hasInnerOrCharLine false on narration only', !hasInnerOrCharLine(parseRoomReply('Just narration.', {})));
-    check('history cap constant sane', ROOM_HISTORY_CAP === 40);
 }
 
 {

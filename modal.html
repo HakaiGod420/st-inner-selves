@@ -67,6 +67,36 @@
             </div>
         </details>
 
+        <details class="is-more" id="is-char-details">
+            <summary class="is-summary">
+                <i class="fa-solid fa-id-badge" aria-hidden="true"></i>
+                <span>This character</span>
+                <span class="is-preview-meta" id="is-char-name"></span>
+            </summary>
+            <div class="is-more-body">
+                <label class="is-mini-field is-check-field is-room-profile-field">
+                    <input type="checkbox" id="is-char-custom">
+                    <span>Use a custom inner self for this character — the Kind and Goal above then belong to this character only</span>
+                </label>
+                <div class="is-mini-field is-room-profile-field is-forge-row">
+                    <button type="button" class="menu_button" id="is-forge-run">
+                        <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
+                        <span id="is-forge-label">Build inner self from card</span>
+                    </button>
+                    <button type="button" class="menu_button is-ghost" id="is-forge-clear">Use global defaults</button>
+                </div>
+                <label class="is-mini-field is-room-profile-field">
+                    <span class="is-label">Character notes <span class="is-hint-inline">facts a scene writer should remember</span></span>
+                    <textarea id="is-field-notes" class="is-textarea" rows="4" spellcheck="false" placeholder="Built from the card — edit freely."></textarea>
+                </label>
+            </div>
+            <p class="is-note is-hint is-room-note">
+                <b>Build inner self from card</b> asks the room's connection to read this character's card and write a
+                tailored Kind, Goal and Notes for the inner self. The global fields stay untouched for every other
+                character.
+            </p>
+        </details>
+
         <details class="is-more" id="is-room-details">
             <summary class="is-summary">
                 <i class="fa-solid fa-door-open" aria-hidden="true"></i>
@@ -83,8 +113,8 @@
                     <input type="number" id="is-field-room-tail" class="text_pole is-input" min="0" max="8" step="1" inputmode="numeric">
                 </label>
                 <label class="is-mini-field">
-                    <span class="is-label">Room history (turns)</span>
-                    <input type="number" id="is-field-room-history" class="text_pole is-input" min="0" max="24" step="1" inputmode="numeric">
+                    <span class="is-label">Previous scenes kept</span>
+                    <input type="number" id="is-field-room-history" class="text_pole is-input" min="0" max="6" step="1" inputmode="numeric">
                 </label>
                 <label class="is-mini-field">
                     <span class="is-label">Reply cap (tokens)</span>
@@ -99,6 +129,36 @@
                 The room makes its own small call with its own prompt. Point it at a cheaper connection profile and it
                 never spends the main chat's context; with no profile it uses the main connection. History and tail are
                 trimmed to stay inside the budget.
+            </p>
+        </details>
+
+        <details class="is-more" id="is-memory-details">
+            <summary class="is-summary">
+                <i class="fa-solid fa-book" aria-hidden="true"></i>
+                <span>Chat memory</span>
+                <span class="is-preview-meta" id="is-memory-meta"></span>
+            </summary>
+            <div class="is-more-body">
+                <label class="is-mini-field">
+                    <span class="is-label">Summarize every N messages</span>
+                    <input type="number" id="is-field-memory-every" class="text_pole is-input" min="2" max="60" step="1" inputmode="numeric">
+                </label>
+                <label class="is-mini-field">
+                    <span class="is-label">Keep newest N verbatim</span>
+                    <input type="number" id="is-field-memory-keep" class="text_pole is-input" min="0" max="40" step="1" inputmode="numeric">
+                </label>
+                <label class="is-mini-field">
+                    <span class="is-label">Summary length (tokens)</span>
+                    <input type="number" id="is-field-memory-tokens" class="text_pole is-input" min="60" max="800" step="20" inputmode="numeric">
+                </label>
+                <label class="is-mini-field is-check-field">
+                    <input type="checkbox" id="is-field-memory-inject">
+                    <span>Inject memory into the main prompt</span>
+                </label>
+            </div>
+            <p class="is-note is-hint is-room-note">
+                Old messages are folded into one running summary plus facts, using the room's connection. The injected
+                block tells the model what happened earlier in a few dozen tokens instead of re-reading the whole chat.
             </p>
         </details>
 
