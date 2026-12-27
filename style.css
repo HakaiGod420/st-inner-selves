@@ -752,3 +752,49 @@
 .is-card-stat { display: flex; align-items: center; gap: 5px; font-size: 0.9em; }
 .is-card-bar { width: 64px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.14); overflow: hidden; }
 .is-card-bar i { display: block; height: 100%; background: currentColor; opacity: 0.75; }
+
+
+/* weaving indicator on the message while the second pass runs */
+
+.note-is-weaving {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.82em;
+    font-style: italic;
+    opacity: 0.85;
+    border: 1px solid rgba(214, 107, 255, 0.35);
+    background: rgba(214, 107, 255, 0.10);
+    animation: isWeaveFade 0.25s ease both;
+}
+
+.note-is-weaving-dots { display: inline-flex; gap: 3px; }
+
+.note-is-weaving-dots i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.35;
+    animation: isWeaveDot 0.9s ease-in-out infinite;
+}
+
+.note-is-weaving-dots i:nth-child(2) { animation-delay: 0.15s; }
+.note-is-weaving-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes isWeaveDot {
+    0%, 100% { opacity: 0.25; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes isWeaveFade {
+    from { opacity: 0; }
+    to { opacity: 0.85; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-is-weaving-dots i { animation: none; opacity: 0.6; }
+}

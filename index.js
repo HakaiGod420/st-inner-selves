@@ -622,6 +622,32 @@ async function callTextModel({ settings, messages, system, prompt, maxTokens = n
     return '';
 }
 
+/* ------------------------------------------------------------ weave indicator */
+
+/** Shows an animated "weaving" line on the message while the second pass runs. */
+function showWeaveIndicator(messageId) {
+    try {
+        const host = document.querySelector(`.mes[mesid="${messageId}"] .mes_text`);
+        if (!host) {
+            return;
+        }
+        hideWeaveIndicator(messageId);
+        const badge = document.createElement('div');
+        badge.className = 'note-is-weaving';
+        badge.id = `is-weaving-${messageId}`;
+        badge.innerHTML = '<span class="note-is-weaving-text">Weaving inner self</span><span class="note-is-weaving-dots"><i></i><i></i><i></i></span>';
+        host.append(badge);
+    } catch (error) {
+        /* message not in DOM yet */
+    }
+}
+
+function hideWeaveIndicator(messageId) {
+    try {
+        document.querySelectorAll(`.note-is-weaving${messageId !== undefined ? `#is-weaving-${messageId}` : ''}`).forEach(node => node.remove());
+    } catch (error) { /* ignore */ }
+}
+
 async function generateRoomScene({ messageId = null, manual = false } = {}) {
     const settings = getSettings();
     if (!settings.enabled) {
@@ -682,6 +708,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
     if (roomDock) {
         setRoomStatus('Weaving the inner self into the reply…');
     }
+    showWeaveIndicator(target);
 
     const maxTokens = Number(settings.roomMaxTokens) > 0 ? Number(settings.roomMaxTokens) : null;
     let merged = '';
@@ -702,6 +729,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
             console.warn('[Inner Selves] Weave was unusable (kept original: ' + weaveKeepsOriginal(candidate, original) + ', has inner beat: ' + hasInnerBeat(candidate) + ')' + (strict ? ' — keeping the original message.' : ' — retrying stricter.'));
         }
     } catch (error) {
+        hideWeaveIndicator(target);
         console.error('[Inner Selves] Weave failed', error);
         if (manual) {
             toastr.error(String(error?.message || error), 'Inner Selves');
@@ -712,6 +740,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         return;
     }
 
+    hideWeaveIndicator(target);
     if (!merged) {
         if (message.mes !== original) {
             message.mes = original;

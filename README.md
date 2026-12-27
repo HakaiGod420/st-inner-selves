@@ -5,10 +5,10 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-4.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-4.0.1-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
-<img src="docs/room.png" alt="A main chat reply with the Inner Room scene rendered inline underneath: narration, Inner Machi in purple italics and Machi speaking" width="880">
+<img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
 
 </div>
 
@@ -29,7 +29,9 @@ character card.
   happens, the inner self speaks and reaches out, the character answers and acts, then the original reply continues.
   The woven text replaces the main message itself and reads as one continuous roleplay; inner-self lines are marked
   `[IS <InnerName>]` and rendered in color and italics inline (message-formatter hook, no popup, no box, nothing to
-  click). Every original line is kept word for word — a weave that rewrites the reply is retried once, then dropped.
+  click). While the second pass runs, the message shows a small animated pill — *Weaving inner self* with pulsing dots
+  (`docs/weaving.png`) — that vanishes when the woven text lands. Every original line is kept word for word — a weave
+  that rewrites the reply is retried once, then dropped.
 - **The inner self gets its own mini card.** On first build (or first message) the card is generated: its own short
   **name** (used in the `[IS Name]` marker and its color), current **mood**, **look** and **outfit** (it is a ghost and
   reshapes clothes/appearance at will), and three stats — **desire**, **restraint**, **takeover** (0–100). Each woven
