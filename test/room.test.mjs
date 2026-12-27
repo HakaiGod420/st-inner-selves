@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -272,6 +272,25 @@ console.log('\nweave state & ghost rules');
     check('weave system asks for the state line', sys.includes('[IS-STATE]'));
     const task = buildWeaveTask({ mainReply: 'X', charName: 'Machi', innerName: 'Mira' });
     check('task names the inner marker', task.includes('[IS Mira]'));
+}
+
+
+console.log('\nweave tolerance & salvage');
+
+{
+    // Model reflowed the lines and added emphasis / merged paragraphs — content still intact.
+    const original = 'Machi sets her bag down.\nShe forces her voice soft. "Photos? From one of my shows?"';
+    const reflowed = '*Machi sets her bag down.* She forces her voice soft. "Photos? From one of my shows?"\n[IS Mira] She leans in. "Tell him."';
+    check('accepts reflowed/emphasized original text', weaveKeepsOriginal(reflowed, original) === true);
+    const changedWord = 'Machi throws her bag down.\nShe forces her voice soft. "Photos? From one of my shows?"';
+    check('still rejects a changed word', weaveKeepsOriginal(changedWord, original) === false);
+
+    const beats = '[IS Mira] A cool weight settles on Jack\'s shoulder. "Say it."\nMachi shakes her head. "Not yet."';
+    const spliced = spliceBeats(original, beats);
+    check('splice keeps the original lines intact', weaveKeepsOriginal(spliced, original) === true);
+    check('splice includes the beats', spliced.includes('[IS Mira]') && spliced.includes('Not yet.'));
+    check('splice inserts between lines, not at the end', !spliced.endsWith('Not yet.') && spliced.split('\n').length === 4);
+    check('splice with empty beats returns original', spliceBeats(original, '') === original);
 }
 
 if (failures) {

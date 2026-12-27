@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-4.0.1-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-4.0.2-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
@@ -31,7 +31,9 @@ character card.
   `[IS <InnerName>]` and rendered in color and italics inline (message-formatter hook, no popup, no box, nothing to
   click). While the second pass runs, the message shows a small animated pill — *Weaving inner self* with pulsing dots
   (`docs/weaving.png`) — that vanishes when the woven text lands. Every original line is kept word for word — a weave
-  that rewrites the reply is retried once, then dropped.
+  that rewrites the reply is retried once; acceptance is tolerant of emphasis, punctuation and line re-wrapping
+  (word-in-order check), and if the model still alters the text its inner beats are spliced into the untouched
+  original at a paragraph boundary (a small info toast says so).
 - **The inner self gets its own mini card.** On first build (or first message) the card is generated: its own short
   **name** (used in the `[IS Name]` marker and its color), current **mood**, **look** and **outfit** (it is a ghost and
   reshapes clothes/appearance at will), and three stats — **desire**, **restraint**, **takeover** (0–100). Each woven
@@ -174,7 +176,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
 settings.html / modal.html / room.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (112)  memory.test.mjs (39)  forge.test.mjs (25)
+test/inner.test.mjs (53)  room.test.mjs (118)  memory.test.mjs (39)  forge.test.mjs (25)
 ```
 
 ```bash

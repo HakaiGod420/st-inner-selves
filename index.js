@@ -36,6 +36,7 @@ import {
     buildRoomTranscript,
     clampRoomSettings,
     clampText,
+    spliceBeats,
     extractModelText,
     parseRoomReply,
     roomTask,
@@ -713,10 +714,12 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
     const maxTokens = Number(settings.roomMaxTokens) > 0 ? Number(settings.roomMaxTokens) : null;
     let merged = '';
     let nextCard = null;
+    let fallbackBeats = '';
+    let fallbackState = null;
     try {
         for (const strict of [false, true]) {
             const task = buildWeaveTask({ mainReply: original, charName, userName, innerName })
-                + (strict ? `\n\nIMPORTANT: copy every original line exactly, word for word, in order. Only add new lines between them, include at least one [IS ${innerName || 'Inner ' + charName}] line, and end with the [IS-STATE] line.` : '');
+                + (strict ? `\n\nIMPORTANT: copy every original line exactly, word for word, in order. Do not change emphasis or line breaks. Only add new lines between them, include at least one [IS ${innerName || 'Inner ' + charName}] line, and end with the [IS-STATE] line.` : '');
             const { request, transcript } = buildRequest(task);
             const raw = await callTextModel({ settings, messages: request.messages, system, prompt: transcript, maxTokens });
             const parsed = parseWeaveState(stripCodeFence(raw).trim());
@@ -726,7 +729,24 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
                 nextCard = parsed.state;
                 break;
             }
-            console.warn('[Inner Selves] Weave was unusable (kept original: ' + weaveKeepsOriginal(candidate, original) + ', has inner beat: ' + hasInnerBeat(candidate) + ')' + (strict ? ' — keeping the original message.' : ' — retrying stricter.'));
+            // Remember the model's beats so a rewritten reply can still be salvaged without touching the original text.
+            if (hasInnerBeat(candidate)) {
+                const beats = extractInnerBeats(candidate.replace(/^[^\[]*?\n(?=\[IS)/m, ''));
+                if (beats) {
+                    fallbackBeats = extractInnerBeats(candidate);
+                    fallbackState = parsed.state || fallbackState;
+                }
+            }
+            console.warn('[Inner Selves] Weave did not keep the reply intact (has inner beat: ' + hasInnerBeat(candidate) + ')' + (strict ? ' — salvaging beats around the original.' : ' — retrying stricter.'));
+        }
+        if (!merged && fallbackBeats) {
+            const salvaged = spliceBeats(original, fallbackBeats);
+            if (weaveKeepsOriginal(salvaged, original) && hasInnerBeat(salvaged)) {
+                merged = salvaged;
+                nextCard = fallbackState;
+                console.warn('[Inner Selves] Weave salvaged: inner beats inserted into the untouched original.');
+                toastr.info('Inner self woven in around your reply — the original text was kept exact.', 'Inner Selves');
+            }
         }
     } catch (error) {
         hideWeaveIndicator(target);

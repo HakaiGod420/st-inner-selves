@@ -424,9 +424,9 @@ export function buildWeaveSystem({ charName = 'the character', userName = 'you',
     lines.push(
         '',
         'How to weave (follow exactly):',
-        `- Keep every original line of the reply, word for word and in the same order. Never rewrite, shorten or "fix" it.`,
+        `- Keep every original line of the reply, word for word and in the same order. Never rewrite, shorten or "fix" it. Do not add markdown emphasis (*, _, >) and do not merge or re-wrap its lines.`,
         `- BETWEEN some of its paragraphs or lines, insert short beats: ${innerName} acts or speaks, and ${char} reacts — talks back, snaps, answers in dialogue or action.`,
-        '- Insert at 1 to 4 coherent points where a beat fits naturally: after a paragraph, after a spoken line, mid-scene. Put nothing before the first original line and add nothing after the last one.',
+        '- Insert at 1 to 4 coherent points where a beat fits naturally: after a paragraph, after a spoken line, mid-scene. Put nothing before the first original line and add nothing after the last one. Leave a blank line around each inserted beat.',
         `- Communication must happen: every woven reply includes at least one inner-self beat. The inner self is never silent when it can speak.`,
         `- Every inner-self line goes on its own line and starts with the marker [IS ${innerName}] followed by its action and speech. That marker is the only place inner-self text may appear.`,
         `- ${char}'s own reactions and additions are plain prose or quoted dialogue on their own lines, without a marker.`,
@@ -469,9 +469,21 @@ export function stripCodeFence(text) {
     return match ? match[1].trim() : raw;
 }
 
+const WEAVE_NOISE = /[*_~`>#]+/g;
+
+function weaveWords(text) {
+    return String(text ?? '')
+        .toLowerCase()
+        .replace(WEAVE_NOISE, ' ')
+        .replace(/[^\p{L}\p{N}']+/gu, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+}
+
 /**
- * True when every non-empty original line still appears, in order, among the
- * merged lines (whitespace-normalized). Extra inserted lines are allowed.
+ * True when the original reply's content is still there, in order, inside the
+ * merged text. Accepts the model's emphasis/line-break/formatting changes:
+ * first a strict line-in-order check, then a word-level subsequence check.
  */
 export function weaveKeepsOriginal(merged, original) {
     const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -486,7 +498,45 @@ export function weaveKeepsOriginal(merged, original) {
             cursor += 1;
         }
     }
-    return cursor === wanted.length;
+    if (cursor === wanted.length) {
+        return true;
+    }
+
+    const wantWords = weaveWords(original);
+    const gotWords = weaveWords(merged);
+    if (!wantWords.length) {
+        return false;
+    }
+    let at = 0;
+    for (const word of gotWords) {
+        if (at < wantWords.length && word === wantWords[at]) {
+            at += 1;
+        }
+    }
+    return at === wantWords.length;
+}
+
+/**
+ * Salvage: inserts the model's inner-self beats between the original lines
+ * (at a paragraph-ish boundary near the middle) so the original stays exact.
+ */
+export function spliceBeats(original, beats) {
+    const sources = String(original ?? '').replace(/\r/g, '').split('\n').filter(line => line.trim());
+    const beatLines = String(beats ?? '').replace(/\r/g, '').split('\n').map(line => line.trim()).filter(Boolean);
+    if (!sources.length || !beatLines.length) {
+        return String(original ?? '');
+    }
+    let at = Math.max(1, Math.ceil(sources.length / 2));
+    // Prefer a natural boundary: right after a line that ends a paragraph and before a line that starts dialogue/paragraph.
+    if (sources.length >= 2) {
+        for (let index = 1; index < sources.length; index += 1) {
+            if (index >= Math.floor(sources.length / 2) && /["“”]$/.test(sources[index - 1])) {
+                at = index;
+                break;
+            }
+        }
+    }
+    return [...sources.slice(0, at), ...beatLines, ...sources.slice(at)].join('\n');
 }
 
 /** Inner-self lines (with markers) of a woven reply — used by the optional floating window. */
