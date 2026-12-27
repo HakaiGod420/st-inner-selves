@@ -37,6 +37,7 @@ import {
     clampRoomSettings,
     clampText,
     normalizeInnerMarkers,
+    tidyMarkers,
     spliceBeats,
     extractModelText,
     parseRoomReply,
@@ -319,9 +320,8 @@ function buildBeatHtml(rows, settings, charName) {
  * and markers that appear mid-line. Uses the inner-self card name for the label.
  */
 function renderWovenHtml(mes, settings, charName) {
-    const innerName = String(effectivePrompt(settings).innerName || '').trim();
-    const stripName = raw => String(raw || '').replace(/[\[\]*_`]/g, '').replace(/^IS[:\s\-–—]*/i, '').trim();
-    const lines = String(mes ?? '').replace(/\r/g, '').split('\n');
+    const innerName = String(charName || '').trim();
+    const lines = tidyMarkers(String(mes ?? '').replace(/\r/g, '')).split('\n');
     const out = [];
     let beat = [];
     const flush = () => {
@@ -333,19 +333,25 @@ function renderWovenHtml(mes, settings, charName) {
     };
     for (const rawLine of lines) {
         const trimmed = rawLine.trim();
-        const unwrapped = trimmed.replace(/^[\s>*_`]+/, '').replace(/^\[IS/i, '[IS');
-        const lead = /^\[IS[:\s\-–—]+([^\]]+?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(unwrapped);
+        const unwrapped = trimmed.replace(/^[\s>*_`]+/, '');
+        const lead = /^\[IS[:\s\-–—]*([^\]]*?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(unwrapped);
         if (lead) {
-            const name = innerName || stripName(lead[1]);
-            beat.push({ name, text: lead[2].replace(/[*_`\s]+$/, '').trim() });
+            beat.push({ name: innerName, text: lead[2].replace(/[*_`\s]+$/, '').trim() });
             continue;
         }
-        const inline = /^(.*?\S)\s*\[IS[:\s\-–—]+([^\]]+?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(trimmed);
+        const inline = /^(.*?\S)\s*\[IS[:\s\-–—]*([^\]]*?)\]\s*[*_`]*\s*[:\-–—]?\s*(.*)$/i.exec(trimmed);
         if (inline) {
             flush();
             out.push(inline[1].trim());
-            const name = innerName || stripName(inline[2]);
-            beat.push({ name, text: inline[3].replace(/[*_`\s]+$/, '').trim() });
+            beat.push({ name: innerName, text: inline[3].replace(/[*_`\s]+$/, '').trim() });
+            continue;
+        }
+        // Stray/truncated marker (model broke the bracket): never show raw "[IS ..." text.
+        if (/^[*_`>\s]*\[IS\b/i.test(trimmed)) {
+            const rest = trimmed.replace(/^[*_`>\s]*\[IS\b[^\]]*\]?\s*/i, '').trim();
+            if (rest) {
+                beat.push({ name: innerName, text: rest.replace(/[*_`\s]+$/, '').trim() });
+            }
             continue;
         }
         flush();
@@ -642,7 +648,7 @@ async function generateRoomScene({ messageId = null, manual = false } = {}) {
         facts: memory?.facts || [],
         innerCard: getInnerCard(settings),
     });
-    const innerName = getInnerCard(settings)?.name || prompt.innerName || '';
+    const innerName = charName;
     const tail = tailFromChat(chat.slice(0, target), { charName, userName }, settings.roomTail);
 
     const buildRequest = taskText => {
@@ -1088,7 +1094,8 @@ function renderCardPreview(card) {
         return `<div class="is-card-stat"><span>${esc(label)}</span><div class="is-card-bar"><i style="width:${pct}%"></i></div><b>${pct}</b></div>`;
     };
     host.hidden = false;
-    host.innerHTML = `<div class="is-card-head"><b>${esc(card.name || 'Inner Self')}</b><span>${esc(card.mood || '')}</span></div>`
+    const shownName = String(getContext().name2 || '').trim() || card.name || 'Inner self';
+    host.innerHTML = `<div class="is-card-head"><b>${esc(shownName)}</b><span>${esc(card.mood || '')}</span></div>`
         + (card.look ? `<div class="is-card-line"><i>look:</i> ${esc(card.look)}</div>` : '')
         + (card.outfit ? `<div class="is-card-line"><i>outfit:</i> ${esc(card.outfit)}</div>` : '')
         + `<div class="is-card-stats">${bar('desire', card.stats?.desire)}${bar('restraint', card.stats?.restraint)}${bar('takeover', card.stats?.takeover)}</div>`;

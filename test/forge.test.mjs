@@ -76,15 +76,15 @@ console.log('\nparseForgeReply');
 console.log('\nparseForgeCard');
 
 {
-    const raw = 'NAME: "Mira"\nMOOD: restless\nLOOK: like Machi but half-there\nOUTFIT: a shimmering corset\nDESIRE: 64\nRESTRAINT: 38\nKIND: dry and sharp.\nGOAL: push Machi.\nNOTES:\n- one\n- two';
+    const raw = 'MOOD: restless\nLOOK: like Machi but half-there\nOUTFIT: a shimmering corset\nDESIRE: 64\nRESTRAINT: 38\nKIND: dry and sharp.\nGOAL: push Machi.\nNOTES:\n- one\n- two';
     const card = parseForgeCard(raw, { charName: 'Machi' });
-    check('card name parsed without quotes', card.name === 'Mira');
+    check('card name is the character card name', card.name === 'Machi');
     check('card mood/look/outfit parsed', card.mood === 'restless' && card.look.includes('half-there') && card.outfit.includes('corset'));
     check('card stats parsed and clamped', card.stats.desire === 64 && card.stats.restraint === 38 && card.stats.takeover === 0);
     const none = parseForgeCard('KIND: x', { charName: 'Machi' });
-    check('missing name falls back to Inner <char>', none.name === 'Inner Machi' && none.stats.desire === 50);
-    const wild = parseForgeCard('NAME: A\nDESIRE: 400\nRESTRAINT: -5', {});
-    check('stats clamped to 0..100', wild.stats.desire === 100 && wild.stats.restraint === 0);
+    check('name always mirrors the character', none.name === 'Machi' && none.stats.desire === 50);
+    const wild = parseForgeCard('DESIRE: 400\nRESTRAINT: -5', { charName: 'Daisy' });
+    check('stats clamped to 0..100', wild.stats.desire === 100 && wild.stats.restraint === 0 && wild.name === 'Daisy');
 }
 
 if (failures) {

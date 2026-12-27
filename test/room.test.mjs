@@ -10,7 +10,7 @@ copyFileSync(join(here, '..', 'src', 'room.js'), join(here, 'tmp', 'room.mjs'));
 const room = await import(`./tmp/room.mjs?v=${Date.now()}`);
 const {
     ROOM_DEFAULTS, ROOM_SCENE_CAP, clampRoomSettings, fillMacros, buildRoomSystem, roomTask, tailFromChat, clampText,
-    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, normalizeInnerMarkers, estimateTokens,
+    buildRoomMessages, buildRoomTranscript, parseRoomReply, hasInnerOrCharLine, buildRoomEffect, extractModelText, buildWeaveSystem, buildWeaveTask, weaveKeepsOriginal, extractInnerBeats, stripCodeFence, parseWeaveState, hasInnerBeat, spliceBeats, normalizeInnerMarkers, tidyMarkers, estimateTokens,
 } = room;
 
 let failures = 0;
@@ -237,7 +237,7 @@ console.log('\nweave');
     check('weave tolerates extra whitespace', weaveKeepsOriginal('Machi  sets her bag down.\n\nShe forces her voice soft. "Photos? From one of my shows?"', original) === true);
 
     const sys = buildWeaveSystem({ charName: 'Machi', userName: 'Jack', kind: 'Dry and blunt.', goal: 'Get Machi to admit it.', characterNotes: 'Hates being cornered.' });
-    check('weave system names the marker', sys.includes('[IS Inner Machi]'));
+    check('weave system names the marker', sys.includes('[IS Machi]'));
     check('weave system forbids rewriting', sys.includes('word for word'));
     check('weave system says between lines', sys.includes('BETWEEN'));
     check('weave system says nothing after the last line', sys.includes('nothing after the last one'));
@@ -265,13 +265,14 @@ console.log('\nweave state & ghost rules');
     check('malformed state dropped safely', bad.state === null && !bad.text.includes('IS-STATE'));
     check('hasInnerBeat detects a marker', hasInnerBeat('A\n[IS Mira] hi') === true && hasInnerBeat('none here') === false);
     const sys = buildWeaveSystem({ charName: 'Machi', userName: 'Jack', innerCard: { name: 'Mira', mood: 'restless', outfit: 'corset', stats: { desire: 64, restraint: 38, takeover: 0 } } });
-    check('weave system uses the inner name in the marker', sys.includes('[IS Mira]') && !sys.includes('[IS Machi]'));
+    check('weave system always uses the card name in the marker', sys.includes('[IS Machi]') && !sys.includes('[IS Mira]'));
     check('weave system carries the card state', sys.includes('mood: restless') && sys.includes('corset') && sys.includes('desire 64/100'));
-    check('weave system forbids silence', sys.includes('at least one inner-self beat'));
-    check('weave system states ghost limits', sys.includes('cannot touch or move anything in the real world'));
+    check('weave system forbids silence and allows several beats', sys.includes('at least one inner-self beat') && sys.includes('more than once'));
+    check('weave system says inner self only speaks in the mind', sys.includes('only speaks') && sys.includes('mind') && sys.includes('does not touch'));
     check('weave system asks for the state line', sys.includes('[IS-STATE]'));
-    const task = buildWeaveTask({ mainReply: 'X', charName: 'Machi', innerName: 'Mira' });
-    check('task names the inner marker', task.includes('[IS Mira]'));
+    check('weave system includes a kind field in the card but ignores its name', sys.includes('mood: restless'));
+    const task2 = buildWeaveTask({ mainReply: 'X', charName: 'Daisy Mayer' });
+    check('task uses the card name for the marker', task2.includes('[IS Daisy Mayer]'));
 }
 
 
@@ -300,6 +301,16 @@ console.log('\nnormalizeInnerMarkers');
     check('rewrites every marker to the inner name', normalizeInnerMarkers('A\n[IS Machi] hi\n[IS: Machi] yo\n[IS Inner Machi] hey', 'Mira') === 'A\n[IS Mira] hi\n[IS Mira] yo\n[IS Mira] hey');
     check('leaves other brackets alone', normalizeInnerMarkers('She said [photos] softly.', 'Mira') === 'She said [photos] softly.');
     check('empty inner name is a no-op', normalizeInnerMarkers('[IS Machi] hi', '') === '[IS Machi] hi');
+}
+
+
+console.log('\ntidyMarkers');
+
+{
+    const wrapped = 'Line one.\n[IS Daisy\nMayer] She whispers in thought.\nLine two.';
+    check('collapses a marker split across lines', tidyMarkers(wrapped).includes('[IS Daisy Mayer]'));
+    check('normalizeInnerMarkers handles multi-line markers', normalizeInnerMarkers(wrapped, 'Daisy Mayer').includes('[IS Daisy Mayer]'));
+    check('plain text untouched', tidyMarkers('no markers [here]') === 'no markers [here]');
 }
 
 if (failures) {

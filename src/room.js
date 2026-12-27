@@ -401,13 +401,12 @@ export function buildWeaveSystem({ charName = 'the character', userName = 'you',
     const goalText = fillMacros(String(goal ?? '').trim(), { charName: char, userName: user });
     const notesText = fillMacros(Array.isArray(characterNotes) ? characterNotes.join('; ') : String(characterNotes ?? ''), { charName: char, userName: user }).trim();
     const card = innerCard && typeof innerCard === 'object' ? innerCard : null;
-    const innerName = String(card?.name || `Inner ${char}`).trim();
     const stats = card?.stats && typeof card.stats === 'object' ? card.stats : null;
 
     const lines = [
         '[Inner Selves — weave]',
-        `You are editing one roleplay reply from ${char} to ${user}. You will receive that reply. Weave the inner self into it.`,
-        `Inner ${char} — its own name: ${innerName}. It uses the marker [IS ${innerName}].`,
+        `You are editing one roleplay reply from ${char} to ${user}. You will receive that reply. Weave the inner self of ${char} into it.`,
+        `The inner self uses the marker [IS ${char}] — the same name as the character card, never any other name.`,
         `Inner personality: ${kindText || 'the inner self of the character: same core personality, more uninhibited and blunt.'}`,
         ...(goalText ? [`What the inner self wants: ${goalText}`] : []),
         ...(notesText ? [`Character notes: ${notesText.slice(0, 800)}`] : []),
@@ -425,14 +424,14 @@ export function buildWeaveSystem({ charName = 'the character', userName = 'you',
         '',
         'How to weave (follow exactly):',
         `- Keep every original line of the reply, word for word and in the same order. Never rewrite, shorten or "fix" it. Do not add markdown emphasis (*, _, >) and do not merge or re-wrap its lines.`,
-        `- BETWEEN some of its paragraphs or lines, insert short beats: ${innerName} acts or speaks, and ${char} reacts — talks back, snaps, answers in dialogue or action.`,
-        '- Insert at 1 to 4 coherent points where a beat fits naturally: after a paragraph, after a spoken line, mid-scene. Put nothing before the first original line and add nothing after the last one. Leave a blank line around each inserted beat.',
-        `- Communication must happen: every woven reply includes at least one inner-self beat. The inner self is never silent when it can speak.`,
-        `- Every inner-self line goes on its own line and starts with the marker [IS ${innerName}] followed by its action and speech. That marker is the only place inner-self text may appear.`,
+        `- BETWEEN its paragraphs or lines, insert short beats of inner-self thought. The inner self may speak more than once in the same reply — insert 1 to 4 separate beats at coherent points.`,
+        '- Put nothing before the first original line and add nothing after the last one. Leave a blank line around each inserted beat.',
+        `- The inner self only speaks, and only inside ${char}'s mind. ${char} hears it; ${user} never hears or notices it. It does not touch, move or affect anything in the real world — no physical actions, no phantom touches — unless it is taking over.`,
+        `- ${char} reacts to the inner voice in thoughts, a muttered word, or a look — never as if ${user} could hear it. The two of them talk silently in ${char}'s head.`,
+        `- Every inner-self line goes on its own line and starts with the marker [IS ${char}] followed by what the inner self says or thinks. Write it as plain inner speech/thought — no special dialogue styling, no quotes around the whole line. That marker is the only place inner-self text may appear.`,
         `- ${char}'s own reactions and additions are plain prose or quoted dialogue on their own lines, without a marker.`,
-        `- ${innerName} is a ghost: only ${char} can see and hear it. It cannot touch or move anything in the real world, cannot change events, and its touch is only a faint phantom sensation ${char} or ${user} feels. It can only communicate. Unless it is taking over, it has no physical effect at all.`,
-        `- Inner selves cannot move objects; they can only touch and tease ${user} and ${char}. Keep each beat to one to three lines.`,
-        `- At the very end of your output, on its own line, add the hidden state line exactly like: [IS-STATE] {"mood":"...","look":"...","outfit":"...","desire":62,"restraint":40,"takeover":0} — update the numbers and clothes to match how ${innerName} feels after this beat. The reader never sees this line.`,
+        `- Communication must happen: every woven reply includes at least one inner-self beat. The inner self is never silent when it can speak.`,
+        `- At the very end of your output, on its own line, add the hidden state line exactly like: [IS-STATE] {"mood":"...","look":"...","outfit":"...","desire":62,"restraint":40,"takeover":0} — update the numbers and clothes to match how the inner self feels after this beat. The reader never sees this line.`,
         '- Output ONLY the edited reply text followed by the state line — no explanations, no headings, no code fences.',
     );
     if (String(pressureLine ?? '').trim()) {
@@ -450,15 +449,14 @@ export function buildWeaveSystem({ charName = 'the character', userName = 'you',
     return lines.join('\n');
 }
 
-export function buildWeaveTask({ mainReply = '', charName = 'the character', userName = 'you', innerName = '' } = {}) {
-    const marker = String(innerName || `Inner ${charName}`).trim();
+export function buildWeaveTask({ mainReply = '', charName = 'the character', userName = 'you' } = {}) {
     return [
         `Main reply from ${charName} to weave into:`,
         '"""',
         String(mainReply ?? ''),
         '"""',
         '',
-        `Return the complete edited reply now: the original lines, unchanged and in order, with inner-self beats inserted between them using [IS ${marker}] lines, then the [IS-STATE] line.`,
+        `Return the complete edited reply now: the original lines, unchanged and in order, with inner-self beats inserted between them using [IS ${charName}] lines (one or more), then the [IS-STATE] line.`,
     ].join('\n');
 }
 
@@ -595,14 +593,22 @@ export function parseWeaveState(raw) {
 }
 
 
+
+
+
+/** Collapses line breaks / extra spaces inside [IS ...] markers so wrapped markers still parse. */
+export function tidyMarkers(text) {
+    return String(text ?? '').replace(/\[\s*IS[\s\S]{0,120}?\]/gi, match => match.replace(/\s+/g, ' '));
+}
+
 /**
- * Rewrites every inner-self marker in the text to the inner-self card's own name:
- * [IS Machi] / [IS: Machi] / [IS Inner Machi] → [IS Mira].
+ * Rewrites every inner-self marker in the text to the character's own card name:
+ * [IS Daisy] / [IS: Daisy] / multi-line markers → [IS <charName>].
  */
 export function normalizeInnerMarkers(text, innerName) {
-    const name = String(innerName ?? '').replace(/[\[\]\r\n]/g, ' ').trim();
+    const name = String(innerName ?? '').replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!name) {
         return String(text ?? '');
     }
-    return String(text ?? '').replace(/\[IS[:\s\-–—]+([^\]]+?)\]/gi, () => `[IS ${name}]`);
+    return tidyMarkers(text).replace(/\[IS[:\s\-–—]+([^\]]{1,120}?)\]/gi, () => `[IS ${name}]`);
 }

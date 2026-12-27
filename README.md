@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it gets its own room.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-5.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-5.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/room.png" alt="A main chat reply with inner-self beats woven between its lines: Inner Mira in purple italics, the character answering, then the reply continuing" width="880">
@@ -28,7 +28,7 @@ character card.
   connection) receives that finished reply and inserts short inner-self beats **between its lines** — a paragraph
   happens, the inner self speaks and reaches out, the character answers and acts, then the original reply continues.
   The woven text replaces the main message itself and reads as one continuous roleplay; inner-self lines are marked
-  `[IS <InnerName>]` — always rewritten to the inner-self card's own name — and drawn by the message-formatter hook as a
+  `[IS <CardName>]` — always rewritten to the character card's own name, never an AI-invented label — and drawn by the message-formatter hook as a
   compact animated bubble (`note-is-beat`: tinted gradient, accent border, ✦ name header, colored italic `Inner Mira:`
   line, staggered fade-in) sitting between the prose paragraphs, not pasted into the text. Tolerates markdown wrappers
   (`**`, `_`, `>`) around markers and markers mid-line. There is no popup, no floating dock, nothing to click. While the second pass runs, the message shows a small animated pill — *Weaving inner self* with pulsing dots
@@ -36,13 +36,17 @@ character card.
   that rewrites the reply is retried once; acceptance is tolerant of emphasis, punctuation and line re-wrapping
   (word-in-order check), and if the model still alters the text its inner beats are spliced into the untouched
   original at a paragraph boundary (a small info toast says so).
-- **The inner self gets its own mini card.** On first build (or first message) the card is generated: its own short
-  **name** (used in the `[IS Name]` marker and its color), current **mood**, **look** and **outfit** (it is a ghost and
-  reshapes clothes/appearance at will), and three stats — **desire**, **restraint**, **takeover** (0–100). Each woven
+- **The inner self gets its own mini card.** On first build (or first message) the card is generated: current **mood**,
+  **look** and **outfit** (it is a ghost and reshapes clothes/appearance at will), and three stats — **desire**,
+  **restraint**, **takeover** (0–100). The marker and label always use the SillyTavern character card's name
+  (`[IS Daisy]` → `Inner Daisy:`), whichever name the card has. Each woven
   reply ends with a hidden `[IS-STATE]` line that updates mood/outfit/stats; the card shown in the editor reflects it.
-- **Ghost rules built in.** Only the character can see or hear its inner self; it cannot touch or move anything in the
-  real world — its touch is a faint phantom sensation — and only a takeover can give it physical influence. Every
-  woven reply must include at least one inner-self beat; it does not go silent while it has something to say.
+- **Mind-only voice.** The inner self only speaks, and only inside the character's head — the character hears it, the
+  user never does. It does not touch or move anything in the real world; only a takeover gives it physical influence.
+  It can speak several times in one reply (1–4 separate beats, each in its own bubble); beats are plain inner
+  thought/speech with no dialogue styling, and the character answers in thoughts, a mutter or a look. Every woven
+  reply must include at least one beat; it does not go silent while it has something to say. Markers wrapped across
+  lines or decorated with markdown are still parsed, and stray/truncated markers never show as raw text.
 - **No small token cap for inner calls.** Room cap `0` = none: inner calls ask for 4096 tokens and retry at 8192 when the
   reply comes back empty (reasoning models often need head-room for thoughts plus the answer), which also keeps
   Anthropic-style providers happy since they require `max_tokens`. A provider that rejects the cap is retried with a
@@ -177,7 +181,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, weave, beat HTML renderer, memory, forge, editor
 settings.html / modal.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (121)  memory.test.mjs (39)  forge.test.mjs (25)
+test/inner.test.mjs (53)  room.test.mjs (125)  memory.test.mjs (39)  forge.test.mjs (25)
 ```
 
 ```bash

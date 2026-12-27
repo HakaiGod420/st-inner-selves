@@ -104,11 +104,7 @@ export function parseForgeCard(raw, { charName = '' } = {}) {
         return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : fallback;
     };
     const clean = value => String(value ?? '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
-    const fallbackName = charName ? `Inner ${charName}` : 'Inner Self';
-    let name = clean(grab('NAME')).slice(0, 24);
-    if (!name || /^(none|n\/a)$/i.test(name)) {
-        name = fallbackName;
-    }
+    const name = String(charName || 'Inner Self').slice(0, 80);
     return {
         name,
         mood: clean(grab('MOOD')).slice(0, 32) || 'curious',
