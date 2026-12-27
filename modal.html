@@ -1,0 +1,91 @@
+<div class="is-app" id="is-app">
+    <header class="is-head">
+        <div class="is-head-text">
+            <div class="is-eyebrow">Extension</div>
+            <h2 class="is-title">Inner Selves</h2>
+            <p class="is-sub">
+                One inner self per character, present for every character by default. Edit what kind of inner self they
+                are and what they want — your own words beat any preset.
+            </p>
+        </div>
+        <button type="button" class="is-icon-btn" id="is-close" aria-label="Close" title="Close (Esc)">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+    </header>
+
+    <section class="is-body">
+        <label class="is-field">
+            <span class="is-label">Kind <span class="is-hint-inline">who the inner self is</span></span>
+            <textarea id="is-field-kind" class="is-textarea" rows="4" spellcheck="false"></textarea>
+        </label>
+
+        <label class="is-field">
+            <span class="is-label">Goal <span class="is-hint-inline">what every inner self wants</span></span>
+            <textarea id="is-field-goal" class="is-textarea" rows="4" spellcheck="false"></textarea>
+        </label>
+
+        <label class="is-field">
+            <span class="is-label">Rules <span class="is-hint-inline">existence, how they talk, takeover build-up</span></span>
+            <textarea id="is-field-rules" class="is-textarea is-tall" rows="10" spellcheck="false"></textarea>
+        </label>
+
+        <label class="is-field">
+            <span class="is-label">Format <span class="is-hint-inline">how inner-self lines are written</span></span>
+            <textarea id="is-field-format" class="is-textarea" rows="4" spellcheck="false"></textarea>
+        </label>
+
+        <details class="is-more">
+            <summary class="is-summary">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                <span>Look &amp; injection</span>
+            </summary>
+            <div class="is-more-body">
+                <label class="is-mini-field">
+                    <span class="is-label">Inner voice color</span>
+                    <input type="color" id="is-field-color" class="is-color" value="#d66bff">
+                </label>
+                <label class="is-mini-field">
+                    <span class="is-label">Label</span>
+                    <input type="text" id="is-field-label" class="text_pole is-input" spellcheck="false" placeholder="Inner {name}">
+                </label>
+                <label class="is-mini-field">
+                    <span class="is-label">Injection depth</span>
+                    <input type="number" id="is-field-depth" class="text_pole is-input" min="0" max="20" step="1" inputmode="numeric">
+                </label>
+                <label class="is-mini-field is-check-field">
+                    <input type="checkbox" id="is-field-autocolors">
+                    <span>Different colors for other characters' inner selves</span>
+                </label>
+                <label class="is-mini-field is-check-field">
+                    <input type="checkbox" id="is-field-pressure">
+                    <span>Takeover pressure</span>
+                </label>
+                <label class="is-mini-field">
+                    <span class="is-label">Pressure per reply</span>
+                    <input type="number" id="is-field-step" class="text_pole is-input" min="1" max="10" step="1" inputmode="numeric">
+                </label>
+            </div>
+        </details>
+
+        <details class="is-preview">
+            <summary class="is-summary">
+                <i class="fa-solid fa-code" aria-hidden="true"></i>
+                <span>Injected prompt preview</span>
+                <span class="is-preview-meta" id="is-preview-meta"></span>
+            </summary>
+            <pre id="is-preview" class="is-pre"></pre>
+            <p class="is-note is-hint">&#123;&#123;char&#125;&#125; and &#123;&#123;user&#125;&#125; are replaced by SillyTavern when the prompt is sent.</p>
+        </details>
+    </section>
+
+    <footer class="is-foot">
+        <button type="button" class="menu_button is-ghost" id="is-reset">
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+            <span>Reset to default</span>
+        </button>
+        <button type="button" class="menu_button is-primary" id="is-save">
+            <i class="fa-solid fa-check" aria-hidden="true"></i>
+            <span>Save</span>
+        </button>
+    </footer>
+</div>
