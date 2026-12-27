@@ -160,7 +160,7 @@ src/memory.js   pure logic: summary scheduling, summary prompt/parser, memory in
 src/forge.js    pure logic: card field reader, from-card prompt/parser
 index.js        SillyTavern glue: settings, overrides, room dock, memory, forge, classic injection, editor
 settings.html / modal.html / room.html / style.css
-test/inner.test.mjs (53)  room.test.mjs (68)  memory.test.mjs (38)  forge.test.mjs (20)
+test/inner.test.mjs (53)  room.test.mjs (68)  memory.test.mjs (39)  forge.test.mjs (20)
 ```
 
 ```bash
