@@ -11,12 +11,24 @@ import {
     DEFAULT_RULES,
     buildInjection,
     clampPressure,
+    colorFor,
+    escapeHtml,
     estimateTokens,
     hasInnerMarker,
     renderInnerMarkers,
     safeColor,
     tierFor,
 } from './src/inner.js';
+import {
+    ROOM_DEFAULTS,
+    ROOM_HISTORY_CAP,
+    buildRoomMessages,
+    buildRoomSystem,
+    buildRoomTranscript,
+    clampRoomSettings,
+    parseRoomReply,
+    tailFromChat,
+} from './src/room.js';
 
 const EXTENSION_FOLDER = 'third-party/st-inner-selves';
 const MODULE = 'innerSelves';
@@ -40,6 +52,7 @@ const DEFAULTS = Object.freeze({
     depth: DEFAULT_DEPTH,
     pressure: true,
     pressureStep: DEFAULT_PRESSURE_STEP,
+    ...ROOM_DEFAULTS,
 });
 
 /* ------------------------------------------------------------------ settings */
@@ -65,6 +78,7 @@ function getSettings() {
     settings.label = String(settings.label || DEFAULT_LABEL);
     settings.depth = Math.min(20, Math.max(0, Math.round(Number(settings.depth) || 0)));
     settings.pressureStep = Math.min(10, Math.max(1, Math.round(Number(settings.pressureStep) || DEFAULT_PRESSURE_STEP)));
+    Object.assign(settings, clampRoomSettings(settings));
     return settings;
 }
 
@@ -200,6 +214,303 @@ function onMessageReceived(messageId) {
     renderReadout();
 }
 
+/* ---------------------------------------------------------------- inner room */
+
+let roomPopup = null;
+let roomBusy = false;
+
+function roomNames() {
+    const context = getContext();
+    const character = context.characters?.[context.characterId];
+    const charName = String(context.name2 || character?.name || '').trim();
+    const userName = String(context.name1 || '').trim() || 'You';
+    return { context, charName, userName };
+}
+
+function getRoomTurns(create = false) {
+    const state = getChatState(create);
+    if (!state) {
+        return [];
+    }
+    if (!Array.isArray(state.room)) {
+        if (!create) {
+            return [];
+        }
+        state.room = [];
+    }
+    return state.room;
+}
+
+function pushRoomTurn(role, text) {
+    const state = getChatState(true);
+    if (!state) {
+        return null;
+    }
+    if (!Array.isArray(state.room)) {
+        state.room = [];
+    }
+    const turn = { role, text: String(text ?? ''), at: Date.now() };
+    state.room.push(turn);
+    while (state.room.length > ROOM_HISTORY_CAP * 2) {
+        state.room.shift();
+    }
+    getContext().saveMetadataDebounced();
+    return turn;
+}
+
+function popRoomTurn() {
+    const turns = getRoomTurns(false);
+    if (turns.length && turns[turns.length - 1].role === 'user') {
+        turns.pop();
+        getContext().saveMetadataDebounced();
+    }
+}
+
+function roomTurnHtml(turn, settings, charName, userName) {
+    if (turn.role === 'user') {
+        return `<div class="is-room-turn is-user"><div class="is-room-who">${escapeHtml(userName)}</div><div class="is-room-text">${escapeHtml(turn.text)}</div></div>`;
+    }
+
+    return parseRoomReply(turn.text, { charNames: [charName] }).map(entry => {
+        if (entry.kind === 'inner') {
+            const label = settings.label.replace(/\{name\}/g, entry.name).replace(/\{char\}/g, entry.name);
+            const tone = colorFor(entry.name, charName, settings.color, settings.autoColors);
+            return `<div class="is-room-turn is-inner"><span style="color:${tone}"><i><b>${escapeHtml(label)}:</b> ${escapeHtml(entry.text)}</i></span></div>`;
+        }
+        if (entry.kind === 'char') {
+            return `<div class="is-room-turn is-char"><b>${escapeHtml(entry.name)}:</b> ${escapeHtml(entry.text)}</div>`;
+        }
+        return `<div class="is-room-turn is-narr"><i>${escapeHtml(entry.text).replace(/\n/g, '<br>')}</i></div>`;
+    }).join('');
+}
+
+function renderRoomLog() {
+    const log = document.querySelector('#is-room-log');
+    if (!log) {
+        return;
+    }
+    const settings = getSettings();
+    const { charName, userName } = roomNames();
+    const turns = getRoomTurns(false);
+
+    if (!turns.length) {
+        log.innerHTML = '<div class="is-room-empty">The room is quiet.<br><span>Say something, or let them act.</span></div>';
+        return;
+    }
+
+    log.innerHTML = turns.slice(-40).map(turn => roomTurnHtml(turn, settings, charName, userName)).join('');
+    log.scrollTop = log.scrollHeight;
+}
+
+function setRoomStatus(text) {
+    const status = document.querySelector('#is-room-status');
+    if (status) {
+        status.textContent = text || '';
+    }
+}
+
+function setRoomBusy(busy) {
+    roomBusy = busy;
+    const send = document.querySelector('#is-room-send');
+    const label = document.querySelector('#is-room-send-label');
+    const input = document.querySelector('#is-room-input');
+    const nudge = document.querySelector('#is-room-nudge');
+    if (send) send.disabled = busy;
+    if (nudge) nudge.disabled = busy;
+    if (input) input.disabled = busy;
+    if (label) label.textContent = busy ? 'Sending…' : 'Send';
+}
+
+function roomConnectionLabel(settings) {
+    const profiles = getContext().extensionSettings?.connectionManager?.profiles ?? [];
+    const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
+    if (profile) {
+        return `profile: ${profile.name || 'Connection profile'}`;
+    }
+    if (settings.roomProfile) {
+        return 'main connection (profile missing)';
+    }
+    return 'main connection';
+}
+
+/**
+ * One room call. A chosen Connection Manager profile is used directly so a
+ * cheaper model can carry the room; otherwise the main chat connection is used.
+ */
+async function callRoomModel({ settings, request, system, tail, turns, userText, userName }) {
+    const context = getContext();
+    const profiles = context.extensionSettings?.connectionManager?.profiles ?? [];
+    const profile = settings.roomProfile ? profiles.find(item => item.id === settings.roomProfile) : null;
+
+    if (profile) {
+        try {
+            const module = await import('../../shared.js');
+            const result = await module.ConnectionManagerRequestService.sendRequest(profile.id, request.messages, settings.roomMaxTokens, {
+                stream: false,
+                extractData: true,
+                includePreset: false,
+                includeInstruct: false,
+            });
+            if (typeof result === 'string') {
+                return result;
+            }
+            return String(result?.content ?? result?.text ?? '');
+        } catch (error) {
+            console.error('[Inner Selves] Room profile call failed, falling back to the main connection', error);
+            toastr.warning('Room profile failed — using the main chat connection this time.', 'Inner Selves');
+        }
+    }
+
+    const { transcript } = buildRoomTranscript({
+        tail,
+        turns,
+        userText,
+        historyLimit: settings.roomHistory,
+        budgetTokens: settings.roomBudget,
+        userName,
+    });
+    const raw = await context.generateRaw({ systemPrompt: system, prompt: transcript, responseLength: settings.roomMaxTokens });
+    return String(raw ?? '');
+}
+
+async function sendRoomMessage(rawText, { nudge = false } = {}) {
+    if (roomBusy) {
+        return;
+    }
+    const settings = getSettings();
+    const { context, charName, userName } = roomNames();
+    if (!charName) {
+        toastr.warning('Open a character chat first.', 'Inner Selves');
+        return;
+    }
+
+    const input = document.querySelector('#is-room-input');
+    const text = String(rawText ?? '').trim() || (nudge ? `(${userName} waits quietly, giving them room to act.)` : '');
+    if (!text) {
+        return;
+    }
+
+    const history = getRoomTurns(false).slice();
+    pushRoomTurn('user', text);
+    renderRoomLog();
+    setRoomBusy(true);
+    setRoomStatus('They are listening…');
+
+    const tail = tailFromChat(context.chat || [], { charName, userName }, settings.roomTail);
+    const system = buildRoomSystem({ charName, userName, kind: settings.kind, goal: settings.goal });
+    const request = buildRoomMessages({
+        system,
+        tail,
+        turns: history,
+        userText: text,
+        historyLimit: settings.roomHistory,
+        budgetTokens: settings.roomBudget,
+    });
+
+    try {
+        const raw = await callRoomModel({ settings, request, system, tail, turns: history, userText: text, userName });
+        const cleaned = String(raw ?? '').trim();
+        if (!cleaned) {
+            throw new Error('The room got no answer.');
+        }
+        pushRoomTurn('assistant', cleaned);
+        setRoomStatus(`~${request.tokens} tokens in · cap ${settings.roomMaxTokens} out · ${roomConnectionLabel(settings)}`);
+        if (input && !nudge) {
+            input.value = '';
+        }
+    } catch (error) {
+        popRoomTurn();
+        if (input && !nudge) {
+            input.value = text;
+        }
+        toastr.error(String(error?.message || error), 'Inner Selves');
+        setRoomStatus('');
+    } finally {
+        setRoomBusy(false);
+        renderRoomLog();
+    }
+}
+
+async function openRoom() {
+    if (roomPopup) {
+        return;
+    }
+    const { context, charName, userName } = roomNames();
+    if (!charName) {
+        toastr.warning('Open a character chat first.', 'Inner Selves');
+        return;
+    }
+    const settings = getSettings();
+    const html = await renderExtensionTemplateAsync(EXTENSION_FOLDER, 'room');
+    const popup = new Popup(html, POPUP_TYPE.TEXT, '', {
+        wide: true,
+        large: false,
+        allowVerticalScrolling: true,
+        okButton: false,
+        cancelButton: false,
+        animation: 'fast',
+    });
+
+    popup.dlg.classList.add('is-popup', 'is-room-popup');
+    popup.dlg.setAttribute('aria-label', 'Inner Room');
+    roomPopup = popup;
+    popup.dlg.addEventListener('close', () => {
+        if (roomPopup === popup) {
+            roomPopup = null;
+        }
+    });
+
+    const root = popup.content.querySelector('.is-room');
+    const input = root.querySelector('#is-room-input');
+    const close = () => {
+        if (roomPopup === popup) {
+            roomPopup = null;
+        }
+        popup.complete(POPUP_RESULT.CANCELLED);
+    };
+
+    root.querySelector('#is-room-close').addEventListener('click', close);
+    root.querySelector('#is-room-sub').textContent = `A quiet space inside ${charName}'s head. Inner ${charName} can act here — ${charName} can answer them, and so can you.`;
+    root.querySelector('#is-room-cast').innerHTML = [
+        `<span class="is-room-chip"><i class="is-room-dot" style="background:${safeColor(settings.color, DEFAULT_COLOR)}"></i>Inner ${escapeHtml(charName)}</span>`,
+        `<span class="is-room-chip">${escapeHtml(charName)}</span>`,
+        `<span class="is-room-chip">${escapeHtml(userName)}</span>`,
+    ].join('');
+
+    root.querySelector('#is-room-send').addEventListener('click', () => sendRoomMessage(input.value));
+    root.querySelector('#is-room-nudge').addEventListener('click', () => sendRoomMessage('', { nudge: true }));
+    root.querySelector('#is-room-clear').addEventListener('click', () => {
+        const state = getChatState(true);
+        if (state) {
+            state.room = [];
+            context.saveMetadataDebounced();
+        }
+        renderRoomLog();
+        setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
+    });
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            sendRoomMessage(input.value);
+        }
+    });
+    root.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            close();
+        }
+    });
+
+    renderRoomLog();
+    setRoomBusy(false);
+    setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
+    void popup.show();
+    // The dialog is not attached to the document until show() runs, so paint once it is.
+    renderRoomLog();
+    setRoomStatus(`Reply cap ${settings.roomMaxTokens} tokens · ${roomConnectionLabel(settings)}`);
+    window.setTimeout(() => input?.focus(), 150);
+}
+
 /* -------------------------------------------------------------- settings drawer */
 
 function renderReadout() {
@@ -230,6 +541,7 @@ function bindSettingsPanel() {
     }
 
     document.querySelector('#is-edit')?.addEventListener('click', () => openEditor());
+    document.querySelector('#is-open-room')?.addEventListener('click', () => openRoom());
 
     document.querySelector('#is-reset-pressure')?.addEventListener('click', () => {
         setPressure(0);
@@ -339,6 +651,12 @@ async function openEditor() {
         pressureStep: root.querySelector('#is-field-step'),
         preview: root.querySelector('#is-preview'),
         previewMeta: root.querySelector('#is-preview-meta'),
+        roomProfile: root.querySelector('#is-field-room-profile'),
+        roomTail: root.querySelector('#is-field-room-tail'),
+        roomHistory: root.querySelector('#is-field-room-history'),
+        roomMax: root.querySelector('#is-field-room-max'),
+        roomBudget: root.querySelector('#is-field-room-budget'),
+        roomMeta: root.querySelector('#is-room-meta'),
         close: root.querySelector('#is-close'),
         reset: root.querySelector('#is-reset'),
         save: root.querySelector('#is-save'),
@@ -355,6 +673,24 @@ async function openEditor() {
     el.pressure.checked = settings.pressure;
     el.pressureStep.value = String(settings.pressureStep);
 
+    const roomProfiles = getContext().extensionSettings?.connectionManager?.profiles ?? [];
+    el.roomProfile.innerHTML = '';
+    const mainOption = document.createElement('option');
+    mainOption.value = '';
+    mainOption.textContent = 'Main chat connection';
+    el.roomProfile.append(mainOption);
+    for (const profile of roomProfiles) {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.name || 'Connection profile';
+        el.roomProfile.append(option);
+    }
+    el.roomProfile.value = roomProfiles.some(profile => profile.id === settings.roomProfile) ? settings.roomProfile : '';
+    el.roomTail.value = String(settings.roomTail);
+    el.roomHistory.value = String(settings.roomHistory);
+    el.roomMax.value = String(settings.roomMaxTokens);
+    el.roomBudget.value = String(settings.roomBudget);
+
     const updatePreview = () => {
         const state = getChatState(false);
         const pressure = state ? state.pressure : 0;
@@ -368,9 +704,10 @@ async function openEditor() {
         });
         el.preview.textContent = text || '(nothing would be injected — every field is empty)';
         el.previewMeta.textContent = `~${estimateTokens(text)} tokens · depth ${Math.round(Number(el.depth.value) || 0)} · pressure ${el.pressure.checked ? `${pressure}/100` : 'off'}`;
+        el.roomMeta.textContent = `reply cap ${Math.max(0, Math.round(Number(el.roomMax.value) || 0))} tokens`;
     };
 
-    root.querySelectorAll('textarea, input').forEach(input => {
+    root.querySelectorAll('textarea, input, select').forEach(input => {
         input.addEventListener('input', updatePreview);
         input.addEventListener('change', updatePreview);
     });
@@ -387,6 +724,11 @@ async function openEditor() {
         el.depth.value = String(DEFAULTS.depth);
         el.pressure.checked = DEFAULTS.pressure;
         el.pressureStep.value = String(DEFAULTS.pressureStep);
+        el.roomProfile.value = '';
+        el.roomTail.value = String(DEFAULTS.roomTail);
+        el.roomHistory.value = String(DEFAULTS.roomHistory);
+        el.roomMax.value = String(DEFAULTS.roomMaxTokens);
+        el.roomBudget.value = String(DEFAULTS.roomBudget);
         updatePreview();
         toastr.info('Defaults restored. Press Save to keep them.', 'Inner Selves');
     });
@@ -403,6 +745,11 @@ async function openEditor() {
             depth: Math.min(20, Math.max(0, Math.round(Number(el.depth.value) || 0))),
             pressure: el.pressure.checked,
             pressureStep: Math.min(10, Math.max(1, Math.round(Number(el.pressureStep.value) || DEFAULT_PRESSURE_STEP))),
+            roomProfile: el.roomProfile.value,
+            roomTail: Math.min(8, Math.max(0, Math.round(Number(el.roomTail.value) || 0))),
+            roomHistory: Math.min(24, Math.max(0, Math.round(Number(el.roomHistory.value) || 0))),
+            roomMaxTokens: Math.min(1000, Math.max(40, Math.round(Number(el.roomMax.value) || ROOM_DEFAULTS.roomMaxTokens))),
+            roomBudget: Math.min(6000, Math.max(300, Math.round(Number(el.roomBudget.value) || ROOM_DEFAULTS.roomBudget))),
         });
         toastr.success('Inner selves updated.', 'Inner Selves');
         close();
@@ -447,6 +794,13 @@ async function bootstrap() {
         renderReadout();
     });
     on('CHAT_CHANGED', () => {
+        if (roomPopup) {
+            try {
+                roomPopup.complete(POPUP_RESULT.CANCELLED);
+            } catch (error) {
+                console.error('[Inner Selves] Could not close the room on chat change', error);
+            }
+        }
         refreshInjection();
         renderReadout();
     });

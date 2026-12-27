@@ -1,0 +1,36 @@
+<div class="is-app is-room" id="is-room">
+    <header class="is-head">
+        <div class="is-head-text">
+            <div class="is-eyebrow">Inner Selves</div>
+            <h2 class="is-title">Inner Room</h2>
+            <p class="is-sub" id="is-room-sub"></p>
+            <div class="is-room-cast" id="is-room-cast"></div>
+        </div>
+        <button type="button" class="is-icon-btn" id="is-room-close" aria-label="Close" title="Close (Esc)">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+    </header>
+
+    <div class="is-room-log" id="is-room-log" role="log" aria-live="polite" tabindex="0"></div>
+
+    <div class="is-room-status" id="is-room-status" role="status" aria-live="polite"></div>
+
+    <div class="is-room-actions">
+        <button type="button" class="menu_button is-ghost" id="is-room-nudge" title="Let the inner self act">
+            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
+            <span>Let them act</span>
+        </button>
+        <button type="button" class="menu_button is-ghost" id="is-room-clear" title="Clear this room's history">
+            <i class="fa-solid fa-broom" aria-hidden="true"></i>
+            <span>Clear</span>
+        </button>
+    </div>
+
+    <div class="is-room-compose">
+        <textarea id="is-room-input" class="is-textarea" rows="2" placeholder="Say or do something in the room…" spellcheck="false"></textarea>
+        <button type="button" class="menu_button is-primary" id="is-room-send">
+            <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+            <span id="is-room-send-label">Send</span>
+        </button>
+    </div>
+</div>

@@ -5,7 +5,7 @@
 **Every character gets a voice in their head — and it wants you.**
 
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-1.19-2f3640?style=flat-square)](https://github.com/SillyTavern/SillyTavern)
-[![version](https://img.shields.io/badge/version-1.0.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
+[![version](https://img.shields.io/badge/version-1.1.0-2f3640?style=flat-square)](https://github.com/HakaiGod420/st-inner-selves/releases)
 [![license](https://img.shields.io/badge/license-MIT-2f3640?style=flat-square)](LICENSE)
 
 <img src="docs/chat.png" alt="Inner Machi lines rendered in purple italics under the character's reply" width="880">
@@ -40,11 +40,16 @@ holds the inner self.
 - **Takeover pressure that actually builds up.** A per-chat counter (stored in chat metadata) climbs every time the
   inner self speaks, and a ~25-token state line tells the model which stage it is in — teasing, pushing, plotting,
   reaching for the body, or brief control. It never starts at "control"; that has to be earned over dozens of replies.
+- **Inner Room.** A separate window where the inner selves are present as voices and presences: they cannot move
+  objects, but they can act on you directly — a hand at your face, a touch you feel as a faint phantom pressure —
+  and the physical character can answer them (or you) in the same room. It runs on its own tiny prompt and can use
+  its own connection profile, so a cheap fast model can carry it.
 - **Group chat colors.** Other characters' inner selves get their own palette color, so you can tell who is
   whispering in whose head.
 - **Mobile, tablet and desktop.** The editor is a dialog that reflows to a single column on phones, with 16px inputs
   and full-width buttons; the settings drawer stays inside its column.
-- **No extra API calls, no keys, no dependencies, no build step.**
+- **No keys, no dependencies, no build step.** The main chat makes no extra API calls; the Inner Room is the one
+  place that makes its own small call, and it never touches the main chat's context.
 
 <img src="docs/editor.png" alt="The Inner Selves editor: Kind, Goal, Rules and Format fields with preview" width="820">
 <img src="docs/mobile.png" alt="The same editor on a phone-sized viewport" width="260">
@@ -75,9 +80,40 @@ introduced in 1.19. Tested on **1.20.1**.
   and the pressure that will be sent for the current chat.
 - **Takeover pressure** — the switch for the counter; the pill shows this chat's current value and stage.
   **Reset pressure in this chat** zeroes it for the open chat without touching anything else.
-- **Reset to default** inside the editor restores the default prompt (press Save to keep it).
+- **Open Inner Room** — opens the side scene described below (needs an open character chat).
+- **Reset to default** inside the editor restores the default prompt (press Save to keep it). The editor also holds
+  the *Inner Room* settings: room connection, context tail, history, reply cap and prompt budget.
 
 Only the fields you edit are stored; everything else follows the extension's defaults.
+
+## Inner Room
+
+<img src="docs/room.png" alt="The Inner Room: Jack's message, narration, Inner Machi in purple italics and Machi's reply" width="760">
+
+A small window, separate from the main chat, where the inner selves get to *do* things instead of only narrating
+from inside the character's head. Open it from **Inner Selves → Open Inner Room**.
+
+- **What the room is.** A quiet side scene inside the character's head. Inner selves are present as voices and
+  presences: they cannot move objects or change the physical world, but they can interact with you directly in the
+  room (touch, lean in, tease — a faint phantom sensation on the skin) and with the physical character. The
+  physical character hears them here and can answer, argue, react or stay silent; you can speak and act too.
+- **Who talks.** You type a line (or press **Let them act** to wait quietly and let them move). The reply is parsed
+  line by line: `[IS Machi] …` renders as the colored inner voice, `[Machi] …` as the physical character's line,
+  everything else as narration. Multi-line quotes stay together.
+- **Its own connection.** *Room connection* in the editor picks **Main chat connection** or any Connection Manager
+  profile. With a profile the room calls that profile directly — `includePreset` and `includeInstruct` are off, so
+  the profile's preset prompts are not added — which makes it the natural place for a cheaper or faster model. No
+  profile selected, or a profile that fails, falls back to the main chat connection for that turn.
+- **Token-smart by design.** Every room call sends one compact system prompt: the room rules, the inner self's
+  *Kind* (only that field, not the whole ruleset) and *Goal* (with `{{char}}` / `{{user}}` filled in by the
+  extension), plus the last **Main chat lines in context** (default 2) and the last **Room history** turns
+  (default 8). Oldest history is dropped first until the prompt fits **Prompt budget** (default 1400 tokens) and the
+  reply is capped by **Reply cap** (default 220 tokens). A typical first exchange is ~430 tokens in and ≤220 out.
+  The status line under the log shows the estimate for the call that just ran.
+- **Per chat.** The room's log lives in that chat's metadata (cap: 80 turns), survives reloads and is separate for
+  every chat. **Clear** empties it for the current chat; switching chats closes the room.
+
+<img src="docs/room-settings.png" alt="Inner Room settings inside the editor: connection profile, context tail, history, reply cap and prompt budget" width="760">
 
 ## How it works
 
@@ -142,8 +178,11 @@ each chat has its own and it survives reloads. Turn the switch off and both the 
 
 - **Group chats:** SillyTavern resolves `{{char}}` in the injected block; each inner self's marker uses its own
   name, and any name other than the speaking character's gets a stable palette color.
-- **Per-character overrides** are not in 1.0 — the prompt is global by design so every character always has an inner
-  self. (The editor is the place to make it fit a specific cast.)
+- **Per-character overrides** are not in 1.1 yet — the prompt is global by design so every character always has an
+  inner self. (The editor is the place to make it fit a specific cast.)
+- **Inner Room connection profiles** come from SillyTavern's built-in Connection Manager (*Extensions → Connection
+  Manager → Create connection profile*). With none selected — or none created — the room uses the main chat
+  connection. A profile that errors falls back to the main connection for that turn.
 - **Older SillyTavern builds** without `messageFormatter.addHook` will still get the injection, but `[IS Name]`
   markers will show as raw text; the console logs a warning. Update to 1.19+.
 - **Disabling** the extension stops rendering as well as injection, so old markers in history show raw until you
@@ -152,18 +191,24 @@ each chat has its own and it survives reloads. Turn the switch off and both the 
 ## Development
 
 ```
-src/inner.js       pure logic: default prompt blocks, tiers, marker renderer, colors  (no SillyTavern imports)
-index.js           SillyTavern glue: settings, injection, formatter hook, pressure, drawer, editor
-settings.html      drawer template        modal.html   editor template        style.css   responsive styles
-test/inner.test.mjs   node test/inner.test.mjs   — 50+ checks, no browser needed
+src/inner.js         pure logic: default prompt blocks, tiers, marker renderer, colors   (no SillyTavern imports)
+src/room.js          pure logic: room prompt, token-budgeted request builder, reply parser
+index.js             SillyTavern glue: settings, injection, formatter hook, pressure, editor, Inner Room window
+settings.html        settings drawer template
+modal.html           editor template
+room.html            Inner Room window template
+style.css            responsive styles (desktop / tablet / phone)
+test/inner.test.mjs  53 checks   test/room.test.mjs  69 checks
 ```
 
-The test copies `src/inner.js` to `.mjs` so plain Node can import it, then exercises prompt assembly, tier
-boundaries, marker parsing (escaping, bolded markers, mid-line brackets, multi-character colors) and label
-templating.
+Both test files copy their module to `.mjs` so plain Node can import it. They cover prompt assembly, tier
+boundaries, marker parsing (escaping, bolded markers, mid-line brackets, multi-character colors), label templating,
+the room rules and cast prompt, the token budget and trim order, the fallback transcript and the room reply parser
+(narration grouping, multi-line quotes, unknown brackets).
 
 ```bash
 node test/inner.test.mjs
+node test/room.test.mjs
 ```
 
 ## License
